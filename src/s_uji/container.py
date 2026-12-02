@@ -1,0 +1,269 @@
+"""ContainerHelper: opens containers (ZIP, OLE2, GZIP, ...) and checks container signatures."""
+from __future__ import annotations
+
+import gzip
+import io
+import os
+import tarfile
+import zipfile
+import zlib
+
+
+class ContainerHelper:
+    """Opens containers (ZIP, OLE2) and checks container signatures.
+    signatures/index are the dicts of the FileMatcher (filled there)."""
+
+    def __init__(self, sequences, signatures, index, ole2_strict=False):
+        self.sequences, self.signatures, self.index = sequences, signatures, index
+        # False: olefile reads damaged OLE2 files (truncated, broken FAT/directory) tolerantly and the type is
+        # still recognised. True: like DROID/Siegfried - such files count as unreadable (generic fmt/111 only).
+        self.ole2_strict = ole2_strict
+        self.issues = []                  # defects of the container opened last
+        self._extents, self._extents_for = {}, -1
+
+    OLE2_MEMORY_LIMIT = 2 * 1024 * 1024   # OLE2 files up to this size are read at once (olefile reads sector by sector)
+    OLE2_MIN_READ = 4096                  # at least this much of a stream is read when only its beginning is needed
+
+    def content_extents(self):
+        """{path: (head, tail)} for every container path that has a binary signature: how many bytes from the start
+        and from the end of that stream/entry the signatures can look at (None = unbounded). Paths that are not
+        listed only have to exist (WordDocument, Workbook, ... can be many MB and are never read)."""
+        if self._extents_for != len(self.signatures):             # the signatures dict is filled after construction
+            ext = {}
+            for sig in self.signatures.values():
+                for fe in sig["files"]:
+                    for rec in fe["signatures"]:
+                        tot = {"bof": 0, "eof": 0}
+                        for q in rec["sequences"]:
+                            a, ref = q["anchor"], q["reference"]
+                            frag = a["left_max"] + a["right_max"] if None not in (a["left_max"], a["right_max"]) else None
+                            if a["max_offset"] is None or frag is None or tot[ref] is None:
+                                tot[ref] = None
+                            else:
+                                tot[ref] += a["max_offset"] + frag + a["length"]
+                        old = ext.get(fe["path"], (0, 0))
+                        ext[fe["path"]] = tuple(None if (o is None or t is None) else max(o, t)
+                                                for o, t in zip(old, (tot["bof"], tot["eof"])))
+            self._extents, self._extents_for = ext, len(self.signatures)
+        return self._extents
+
+    def identify(self, packed, ctype):
+        """A container signature matches if all of its <File> entries match: path present and (if given) the
+        binary signature on the stream. Returns [(signature_id, puid, bits)]."""
+        candidates = set()
+        for p in packed:
+            candidates |= self.index.get(p, set())
+        self.sequences.reset()
+        caches, out = {}, []
+        for cid in candidates:
+            sig = self.signatures[cid]
+            if sig["type"] and sig["type"] != ctype:
+                continue
+            total = 0.0
+            for fe in sig["files"]:
+                entry = packed.get(fe["path"])
+                if entry is None:
+                    break
+                if fe["signatures"]:
+                    cache = caches.setdefault(fe["path"], {})
+                    bits = [b for b in (self.sequences.signature_bits(entry["bytes"], r, cache)
+                                        for r in fe["signatures"]) if b is not None]
+                    if not bits:
+                        break
+                    total += max(bits)
+            else:
+                out.extend((cid, puid, total) for puid in sig["puids"])
+        return out
+
+    def unpack(self, source, ctype="zip", wanted=None):
+        """Entries of a container: {path: {"path", "name", "bytes", "puid"}}.
+        source: file path or file-like. wanted: set of paths relevant for container signatures.
+        Entries are listed with their paths; bytes are read only where a binary signature needs them (and only as much
+        as it needs), the others have empty bytes: presence is all that is checked. ole2: only streams from `wanted`."""
+        self.issues = []
+        if ctype == "zip":
+            return self._unpack_zip(source)
+        if ctype == "ole2":
+            return self._unpack_ole2(source, wanted)
+        if ctype == "gzip":
+            return self._unpack_gzip(source)
+        return {}
+
+    GZIP_HEAD = 4096                      # decompressed bytes that gzip container signatures can look at (at least)
+    GZIP_READ = 256 * 1024                # compressed bytes read for that
+
+    def _unpack_gzip(self, source):
+        """GZIP: one virtual entry "." = the first decompressed bytes of the stream (BGZF: first block). Container
+        signatures with ContainerType="GZIP" and <Path>.</Path> check their byte sequences on it (e.g. BAM = BGZF with
+        "BAM\\1" after decompression, R serialisation). Only the head is decompressed; a truncated or damaged stream
+        yields what could be read (issues records it)."""
+        ext = self.content_extents().get(".", (0, 0))
+        want = max(self.GZIP_HEAD, ext[0] or 0)                   # bof only: an eof signature needs the whole stream
+        try:
+            if isinstance(source, (str, os.PathLike)):
+                with open(source, "rb") as f:
+                    raw = f.read(self.GZIP_READ)
+            else:
+                raw = source.read(self.GZIP_READ)
+            d = zlib.decompressobj(16 + zlib.MAX_WBITS)
+            head = d.decompress(raw, want)
+        except (OSError, zlib.error) as e:
+            self.issues.append(f"gzip: {e}")
+            head = b""
+        return {".": {"path": ".", "name": ".", "bytes": head, "puid": None}} if head else {}
+
+    def _unpack_zip(self, source):
+        """ZIP entries. Only entries that have a binary container signature are read, and of those only as much as
+        the signatures can look at (head; the tail needs the whole entry, a ZIP stream cannot seek). All other
+        entries are listed with empty bytes: presence is all that is checked (docx: [Content_Types].xml and the
+        word/ folder are mostly just checked for existence)."""
+        packed, need = {}, self.content_extents()
+        try:
+            with zipfile.ZipFile(source) as zipf:
+                for info in zipf.infolist():
+                    zf = info.filename
+                    content = b""
+                    if zf in need and not info.is_dir():
+                        head, tail = need[zf]
+                        try:
+                            with zipf.open(info) as ucf:
+                                content = ucf.read() if (head is None or tail) else ucf.read(max(head, 1))
+                        except Exception:
+                            continue
+                    packed[zf] = {"path": zf, "name": zf.split("/")[-1], "bytes": content, "puid": None}
+        except Exception:
+            pass
+        return packed
+
+    CHILD_READ_CAP = 1024 * 1024          # generic ZIP: at most this much of each entry is read to identify it
+
+    def zip_children(self, source, skip=()):
+        """Generic ZIP (no container signature matched): yields (name, head bytes) of every file entry not in
+        `skip`, reading at most CHILD_READ_CAP bytes of each."""
+        try:
+            with zipfile.ZipFile(source) as zipf:
+                for info in zipf.infolist():
+                    if info.is_dir() or info.filename in skip:
+                        continue
+                    try:
+                        with zipf.open(info) as ucf:
+                            yield info.filename.split("/")[-1], ucf.read(self.CHILD_READ_CAP)
+                    except Exception:
+                        continue
+        except Exception:
+            return
+
+    CHILD_MAX_ENTRIES = 200                                      # TAR / TAR.GZ: members identified at most
+
+    def stream_children(self, source, ctype):
+        """Generic GZIP / TAR (no container signature matched): yields (name, head bytes). TAR, TAR.GZ/BZ2/XZ: every
+        file member; single-stream GZIP: the decompressed stream (name from the gzip header or without ".gz").
+        Reads at most CHILD_READ_CAP bytes of each."""
+        opener = io.BytesIO(source) if isinstance(source, (bytes, bytearray)) else source
+        try:
+            fobj = open(opener, "rb") if isinstance(opener, (str, os.PathLike)) else opener
+        except OSError:
+            return
+        try:
+            try:
+                fobj.seek(0)
+                with tarfile.open(fileobj=fobj, mode="r:*") as tf:
+                    n = 0
+                    for ti in tf:
+                        if not ti.isfile():
+                            continue
+                        n += 1
+                        if n > self.CHILD_MAX_ENTRIES:
+                            break
+                        try:
+                            yield ti.name.split("/")[-1], tf.extractfile(ti).read(self.CHILD_READ_CAP)
+                        except Exception:
+                            continue
+                    if n:
+                        return
+            except (tarfile.TarError, EOFError, OSError, zlib.error):
+                pass
+            if ctype != "gzip":
+                return
+            fobj.seek(0)
+            head = fobj.read(10)
+            if head[:2] != b"\x1f\x8b":
+                return
+            name = ""
+            if head[3] & 0x08:                                    # FNAME flag: original file name in the header
+                fobj.seek(10)
+                if head[3] & 0x04:
+                    xlen = int.from_bytes(fobj.read(2), "little")
+                    fobj.seek(xlen, 1)
+                raw = bytearray()
+                while True:
+                    b = fobj.read(1)
+                    if not b or b == b"\0" or len(raw) > 255:
+                        break
+                    raw += b
+                name = raw.decode("latin-1")
+            if not name and isinstance(opener, (str, os.PathLike)):
+                base = os.path.basename(str(opener))
+                name = base[:-3] if base.lower().endswith(".gz") and len(base) > 3 else base
+            fobj.seek(0)
+            try:
+                with gzip.GzipFile(fileobj=fobj) as gz:
+                    data = gz.read(self.CHILD_READ_CAP)
+            except (OSError, EOFError, zlib.error):
+                return
+            if data:
+                yield name or "stream", data
+        finally:
+            if fobj is not opener:
+                fobj.close()
+
+    def _read_ole_stream(self, ole, entry, head, tail):
+        """Bytes of one OLE2 stream. If only the beginning is needed from a large stream, just its first sectors are
+        loaded (olefile's openstream would read all of it: tens of ms for a 20 MB WordDocument)."""
+        if head is not None and not tail and ole.get_size(entry) > max(head, self.OLE2_MIN_READ) \
+                and ole.get_size(entry) >= ole.minisectorcutoff:
+            try:                                                  # uses olefile internals; falls back below
+                first = ole.direntries[ole._find(entry)].isectStart
+                return ole._open(first, max(head, self.OLE2_MIN_READ), force_FAT=True).read()
+            except Exception:
+                pass
+        return ole.openstream(entry).read()
+
+    def _unpack_ole2(self, source, wanted=None):
+        """OLE2 streams. Path = names joined with '/'; control characters at the start of a name (\\x01CompObj,
+        \\x05SummaryInformation) are dropped, as the container signatures write them."""
+        try:
+            import olefile
+        except ImportError:
+            return {}
+        packed = {}
+        if isinstance(source, (str, os.PathLike)):                # one sequential read instead of many small ones
+            try:
+                if os.path.getsize(source) <= self.OLE2_MEMORY_LIMIT:
+                    with open(source, "rb") as fh:
+                        source = io.BytesIO(fh.read())
+            except OSError:
+                pass
+        need = self.content_extents()
+        try:
+            ole = olefile.OleFileIO(source, raise_defects=olefile.DEFECT_INCORRECT) if self.ole2_strict \
+                else olefile.OleFileIO(source)
+        except Exception as e:
+            self.issues = [str(e)]
+            return {}
+        self.issues = [str(msg) for _cls, msg in ole.parsing_issues]
+        try:
+            for entry in ole.listdir(streams=True, storages=False):
+                path = "/".join(e.lstrip("\x00\x01\x02\x03\x04\x05\x06") for e in entry)
+                if wanted is not None and path not in wanted:
+                    continue
+                content = b""
+                if path in need:
+                    try:
+                        content = self._read_ole_stream(ole, entry, *need[path])
+                    except Exception:
+                        continue
+                packed[path] = {"path": path, "name": path.split("/")[-1], "bytes": content, "puid": None}
+        finally:
+            ole.close()
+        return packed
