@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import sys
 import re
 
 try:
@@ -38,28 +39,39 @@ class Util:
             return [os.path.join(path, n) for n in names]
         return [path]
 
-    SIGNATURES_DIR = None             # set once to use another folder than "signatures" next to this file
+    SIGNATURES_DIR = None             # set once to use another folder than the signatures shipped with the package
 
     @staticmethod
     def signature_root(given=None):
-        """The signature folder: given > Util.SIGNATURES_DIR > env FILE_MATCHER_SIGNATURES > ./signatures >
-        <folder of this file>/signatures. Layout:  <root>/droid/*.xml (signature + container file),
-        <root>/tika/tika-mimetypes.xml, <root>/<any other folder>/*.xml (extra MIME files in Tika format)."""
+        """The signature folder: given > Util.SIGNATURES_DIR > env S_UJI_SIGNATURES > the folder "signatures" inside
+        the package (s_uji/signatures, shipped with the wheel). Layout:  <root>/droid/*.xml (signature + container
+        file), <root>/tika/tika-mimetypes.xml, <root>/<any other folder>/*.xml (extra MIME files in Tika format)."""
         here = os.path.dirname(os.path.abspath(__file__))
-        for cand in (given, Util.SIGNATURES_DIR, os.environ.get("FILE_MATCHER_SIGNATURES"),
-                     os.path.join(os.getcwd(), "signatures"), os.path.join(here, "signatures"),
-                     os.path.join(here, os.pardir, os.pardir, "signatures")):          # repository: src/s_uji/ -> signatures/
+        for cand in (given, Util.SIGNATURES_DIR, os.environ.get("S_UJI_SIGNATURES"), os.path.join(here, "signatures")):
             if cand and os.path.isdir(cand):
                 return os.path.abspath(os.fspath(cand))
-        raise FileNotFoundError(f'signature folder "signatures" not found (looked next to {here} and in the '
-                                f"current folder); pass signatures=... or set Util.SIGNATURES_DIR")
+        raise FileNotFoundError(f'signature folder not found (looked in {os.path.join(here, "signatures")}); '
+                                f"pass signatures=... or set Util.SIGNATURES_DIR or S_UJI_SIGNATURES")
+
+    @staticmethod
+    def user_cache_dir():
+        """Per-user cache folder of the platform (Windows: %LOCALAPPDATA%\\s-uji\\Cache, macOS: ~/Library/Caches/s-uji,
+        otherwise $XDG_CACHE_HOME or ~/.cache, then /s-uji)."""
+        if sys.platform.startswith("win"):
+            base = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Local")
+            return os.path.join(base, "s-uji", "Cache")
+        if sys.platform == "darwin":
+            return os.path.join(os.path.expanduser("~"), "Library", "Caches", "s-uji")
+        return os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache"), "s-uji")
 
     @staticmethod
     def cache_dir(signatures=None):
-        """Folder of the pickle cache: env FILE_MATCHER_CACHE > <repository>/.cache (next to the signature folder) >
-        the signature folder itself if the first cannot be created."""
+        """Folder of the pickle cache: env S_UJI_CACHE > <repository>/cache (only in a source checkout: the folder with
+        pyproject.toml above src/) > per-user cache folder > the signature folder itself (if nothing can be created)."""
         root = Util.signature_root(signatures)
-        for cand in (os.environ.get("FILE_MATCHER_CACHE"), os.path.join(os.path.dirname(root), ".cache")):
+        repo = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, os.pardir))
+        checkout = os.path.join(repo, "cache") if os.path.isfile(os.path.join(repo, "pyproject.toml")) else None
+        for cand in (os.environ.get("S_UJI_CACHE"), checkout, Util.user_cache_dir()):
             if cand:
                 try:
                     os.makedirs(cand, exist_ok=True)

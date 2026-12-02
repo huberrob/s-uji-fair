@@ -449,7 +449,7 @@ class FileMatcher:
             filename = matches[0].get("file", filename)
             size = matches[0].get("size", size)
         details = [{k: v for k, v in m.items() if k not in ("file", "size", "category")} for m in matches]
-        return {"filename": Path(filename).name if filename else filename, "filesize": size,
+        return {"filename": (Path(filename).name if filename else None) or None, "filesize": size,
                 "category": (matches[0].get("category") or [None])[0] if matches else None,
                 "identifiers": cls.identifiers_of(matches[0] if matches else None), "details": details}
 

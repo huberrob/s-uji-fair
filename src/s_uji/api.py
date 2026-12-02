@@ -14,18 +14,17 @@ from typing import Optional
 
 if __package__ in (None, ""):                      # started as a script (IDE "run file"): add src/ to the path
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    from file_matcher.matcher import FileMatcher
+    from s_uji.matcher import FileMatcher
 else:
     from .matcher import FileMatcher
 
 try:
     from fastapi import FastAPI, HTTPException, Query, Request
     from fastapi.concurrency import run_in_threadpool
-    from fastapi.middleware.cors import CORSMiddleware
 except ImportError as e:                           # pragma: no cover
-    raise ImportError("the REST API needs FastAPI: pip install s_uji[api]") from e
+    raise ImportError("the REST API needs FastAPI: pip install s-uji[api]") from e
 
-MAX_BYTES = int(os.environ.get("FILE_MATCHER_MAX_BYTES", 256 * 1024 * 1024))   # upload limit (bytes)
+MAX_BYTES = int(os.environ.get("S_UJI_MAX_BYTES", 32 * 1024 * 1024))   # upload limit (bytes)
 
 
 def create_app(matcher: Optional[FileMatcher] = None, max_bytes: int = MAX_BYTES) -> FastAPI:
