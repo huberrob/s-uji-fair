@@ -18,7 +18,7 @@ import zlib
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from .container import ContainerHelper
+from .container import ContainerHelper, SparseFile
 from .importers.droid import DroidImporter
 from .importers.tika import TikaImporter
 from .index import AnchorIndex
@@ -279,13 +279,20 @@ class FileMatcher:
         start = FileMatcher.LEADING_WS.match(data).end()
         return FileMatcher.BINARY_BYTE.search(data[start:start + sniff_len]) is None
 
-    def _handle_container(self, main_puid, data, filename=None, path=None):
+    def _handle_container(self, main_puid, data, filename=None, path=None, partial=None):
         """Open the container and check the container signatures. path: if known, the handler reads from the file
-        itself (data may be head+tail only). Returns (container matches, contents)."""
+        itself (data may be head+tail only). partial=(head_len, size): data is head + tail of a file of `size` bytes
+        (no path): the container is read through a SparseFile. Returns (container matches, contents)."""
         ctype = self.CONTAINER_PUIDS.get(main_puid)
         if not ctype:
             return [], []
-        packed = self.container_helper.unpack(path if path else io.BytesIO(data), ctype, wanted=self.container_index)
+        if path:
+            source = path
+        elif partial and partial[1] > len(data) >= partial[0]:
+            source = SparseFile(data[:partial[0]], data[partial[0]:], partial[1])
+        else:
+            source = io.BytesIO(data)
+        packed = self.container_helper.unpack(source, ctype, wanted=self.container_index)
         matches = [self._result(filename, puid, bits, cid, "droid", "container")
                    for cid, puid, bits in self.container_helper.identify(packed, ctype)]
         if self.container_helper.issues:                          # container damaged but readable
@@ -293,7 +300,7 @@ class FileMatcher:
                 m["note"] = "Container damaged: " + "; ".join(self.container_helper.issues[:3])
         content = []
         if not matches and ctype in ("zip", "gzip", "tar"):          # generic container: identify each entry
-            src = path if path else io.BytesIO(data)
+            src = source
             kids = self.container_helper.zip_children(src, skip=self.container_index) if ctype == "zip" \
                 else self.container_helper.stream_children(src, ctype)
             for name, cdata in kids:
@@ -454,7 +461,9 @@ class FileMatcher:
                 "identifiers": cls.identifiers_of(matches[0] if matches else None), "details": details}
 
     def identify(self, data, filename=None, **kw):
-        """Identify `data` (bytes): result record {"filename", "filesize", "identifiers", "details"}."""
+        """Identify `data` (bytes): result record {"filename", "filesize", "category", "identifiers", "details"}.
+        size=N and head_len=H: `data` is the first H bytes of a file of N bytes joined with its last bytes (an upload
+        cut to head + tail); containers (ZIP, OLE2) are then read through their directory at the end."""
         return self.record(self._match_list(data, filename, **kw), filename, kw.get("size", len(data)))
 
     def identify_file(self, path, **kw):
@@ -630,11 +639,12 @@ class FileMatcher:
             target["mime_from"] = donor["puid"]
 
     def _match_list(self, data, filename=None, candidates=None, target="file", parent=None, text_fallback=True, path=None,
-              size=None):
+              size=None, head_len=None):
         """target: "file" or "container". Returns matches, best first (highest bits). Every match has "file" (name)
         and directly after it "size" (bytes of the whole file; size=None: from `path`, else len(data)).
         An empty file without extension match gives one record (method "empty") instead of an empty list."""
-        matches = self._match(data, filename, candidates, target, parent, text_fallback, path)
+        partial = (head_len, size) if head_len is not None and size else None
+        matches = self._match(data, filename, candidates, target, parent, text_fallback, path, partial)
         if size is None:
             size = len(data) if not path else self._file_size(path, len(data))
         return [self._with_size(m, size) for m in matches]
@@ -660,7 +670,8 @@ class FileMatcher:
             out["size"] = size
         return out
 
-    def _match(self, data, filename=None, candidates=None, target="file", parent=None, text_fallback=True, path=None):
+    def _match(self, data, filename=None, candidates=None, target="file", parent=None, text_fallback=True, path=None,
+               partial=None):
         name_src = parent or filename
         result_name = Path(name_src).name if name_src else ""
         explicit = isinstance(candidates, list)
@@ -710,7 +721,7 @@ class FileMatcher:
             if target == "file":
                 main = next((m for m in matches if m["puid"] in self.CONTAINER_PUIDS), None)
                 if main:
-                    cm, cc = self._handle_container(main["puid"], data, result_name, path)
+                    cm, cc = self._handle_container(main["puid"], data, result_name, path, partial)
                     if cc:
                         main["contains"] = cc
                     # a container match is more specific than the generic container format (ZIP, OLE2): put it first

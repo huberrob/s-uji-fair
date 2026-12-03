@@ -9,6 +9,40 @@ import zipfile
 import zlib
 
 
+class SparseFile(io.RawIOBase):
+    """Read-only file of `size` bytes of which only the first len(head) and the last len(tail) bytes are known
+    (a large upload that was cut to head + tail). Reading inside the gap raises OSError, so zipfile / olefile can
+    still read the directory at the end of the file and every entry that lies in the head or the tail."""
+
+    def __init__(self, head: bytes, tail: bytes, size: int):
+        self.head, self.tail, self.size, self.pos = head, tail, size, 0
+        self.tail_start = size - len(tail)
+
+    def readable(self): return True
+    def seekable(self): return True
+    def tell(self): return self.pos
+
+    def seek(self, offset, whence=io.SEEK_SET):
+        self.pos = offset if whence == io.SEEK_SET else self.pos + offset if whence == io.SEEK_CUR else self.size + offset
+        self.pos = max(0, self.pos)
+        return self.pos
+
+    def readinto(self, b):
+        n = min(len(b), max(0, self.size - self.pos))
+        if n <= 0:
+            return 0
+        end = self.pos + n
+        if end <= len(self.head):
+            chunk = self.head[self.pos:end]
+        elif self.pos >= self.tail_start:
+            chunk = self.tail[self.pos - self.tail_start:end - self.tail_start]
+        else:
+            raise OSError("this part of the file was not uploaded (only head and tail are known)")
+        b[:len(chunk)] = chunk
+        self.pos += len(chunk)
+        return len(chunk)
+
+
 class ContainerHelper:
     """Opens containers (ZIP, OLE2) and checks container signatures.
     signatures/index are the dicts of the FileMatcher (filled there)."""

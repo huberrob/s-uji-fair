@@ -1,5 +1,6 @@
 """REST API on top of the matcher (pip install -e .[api]).
 
+    GET  /            web page: drop files, only start and end of large files are sent
     POST /identify    identify by value: a file name and the bytes of the file
     GET  /health      is the service up, how many signatures are loaded
 
@@ -10,6 +11,7 @@ from __future__ import annotations
 import os
 import sys
 import threading
+from pathlib import Path
 from typing import Optional
 
 if __package__ in (None, ""):                      # started as a script (IDE "run file"): add src/ to the path
@@ -21,6 +23,7 @@ else:
 try:
     from fastapi import FastAPI, HTTPException, Query, Request
     from fastapi.concurrency import run_in_threadpool
+    from fastapi.responses import HTMLResponse
 except ImportError as e:                           # pragma: no cover
     raise ImportError("the REST API needs FastAPI: pip install s-uji[api]") from e
 
@@ -40,10 +43,17 @@ def create_app(matcher: Optional[FileMatcher] = None, max_bytes: int = MAX_BYTES
                 state["fm"] = FileMatcher.cached()
             return state["fm"]
 
-    def identify_locked(data: bytes, filename: Optional[str]):
+    def identify_locked(data: bytes, filename: Optional[str], size: Optional[int] = None, head_len: Optional[int] = None):
         fm = get_matcher()
+        kw = {} if size is None else {"size": size}
+        if head_len is not None:
+            kw["head_len"] = head_len
         with lock:
-            return fm.identify(data, filename)
+            return fm.identify(data, filename, **kw)
+
+    @app.get("/", response_class=HTMLResponse, include_in_schema=False)
+    async def index():
+        return HTMLResponse((Path(__file__).parent / "web" / "index.html").read_text(encoding="utf-8"))
 
     @app.get("/health")
     async def health():
@@ -57,7 +67,11 @@ def create_app(matcher: Optional[FileMatcher] = None, max_bytes: int = MAX_BYTES
 
         * multipart/form-data with the part `file` (file name and bytes of the upload; optional form field
           `filename` overrides the name of the upload),
-        * the raw bytes as request body (any other Content-Type) plus `?filename=name.ext`.
+        * the raw bytes as request body (any other Content-Type) plus `?filename=name.ext`,
+        * for large files, only the start and the end: multipart with the parts `head` and `tail` and the form field
+          `filesize` (real size of the file in bytes). Send at least the first 256 KiB and the last 256 KiB
+          (what the web page does); the matcher joins both parts and uses `filesize` as size. Containers
+          (ZIP, OLE2) that need data from the middle of the file are then only recognised by their generic type.
 
         Returns {"filename", "filesize", "category", "identifiers": [...], "details": [...]};
         identifiers[0] is the preferred MIME type. The name is used for extension rules only; it may be empty."""
@@ -67,9 +81,24 @@ def create_app(matcher: Optional[FileMatcher] = None, max_bytes: int = MAX_BYTES
             raise HTTPException(413, f"file larger than {max_bytes} bytes")
         if ctype.startswith("multipart/form-data"):
             form = await request.form()
+            head, tail = form.get("head"), form.get("tail")
+            if head is not None and hasattr(head, "read"):                # partial upload: start + end
+                data = await head.read()
+                head_len = len(data)
+                if tail is not None and hasattr(tail, "read"):
+                    data += await tail.read()
+                try:
+                    total = int(form.get("filesize"))
+                except (TypeError, ValueError):
+                    raise HTTPException(422, 'partial upload needs the form field "filesize" (integer)')
+                if total < len(data):
+                    raise HTTPException(422, '"filesize" is smaller than head + tail')
+                if len(data) > max_bytes:
+                    raise HTTPException(413, f"head + tail larger than {max_bytes} bytes")
+                return await run_in_threadpool(identify_locked, data, form.get("filename") or filename, total, head_len)
             part = form.get("file")
             if part is None or not hasattr(part, "read"):
-                raise HTTPException(422, 'multipart request needs a file part named "file"')
+                raise HTTPException(422, 'multipart request needs a file part named "file" (or "head" + "tail" + "filesize")')
             data = await part.read()
             name = form.get("filename") or part.filename or filename
         else:
