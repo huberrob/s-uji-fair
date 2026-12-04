@@ -16,24 +16,34 @@ from typing import Optional
 
 if __package__ in (None, ""):                      # started as a script (IDE "run file"): add src/ to the path
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    from s_uji.matcher import FileMatcher
+    from matcher import FileMatcher
 else:
     from .matcher import FileMatcher
 
 try:
     from fastapi import FastAPI, HTTPException, Query, Request
     from fastapi.concurrency import run_in_threadpool
+    from fastapi.middleware.cors import CORSMiddleware
     from fastapi.responses import HTMLResponse
 except ImportError as e:                           # pragma: no cover
     raise ImportError("the REST API needs FastAPI: pip install s-uji[api]") from e
 
 MAX_BYTES = int(os.environ.get("S_UJI_MAX_BYTES", 32 * 1024 * 1024))   # upload limit (bytes)
+# Origins of web pages that may call the API from a browser (CORS), comma separated; "*" = any origin.
+# The page served by this API itself (GET /) is same-origin and needs no entry.
+DEFAULT_CORS_ORIGINS = ["http://localhost", "https://localhost"]
+CORS_ORIGINS = [o.strip() for o in os.environ.get("S_UJI_CORS_ORIGINS", "").split(",") if o.strip()] or DEFAULT_CORS_ORIGINS
 
 
-def create_app(matcher: Optional[FileMatcher] = None, max_bytes: int = MAX_BYTES) -> FastAPI:
-    """matcher=None: FileMatcher.cached() on the first request (signatures of the repository)."""
+def create_app(matcher: Optional[FileMatcher] = None, max_bytes: int = MAX_BYTES,
+               cors_origins: Optional[list] = None) -> FastAPI:
+    """matcher=None: FileMatcher.cached() on the first request (the signatures shipped with the package).
+    cors_origins: origins allowed to call the API from a browser (default: S_UJI_CORS_ORIGINS or localhost:3000)."""
     app = FastAPI(title="s_uji", version="0.1.0",
                   description="File type identification with DROID (PRONOM) and Tika-style signatures.")
+    app.add_middleware(CORSMiddleware, allow_origins=CORS_ORIGINS if cors_origins is None else cors_origins,
+                       allow_credentials=False,           # no cookies or logins are used; "*" would be refused with credentials
+                       allow_methods=["GET", "POST"], allow_headers=["*"])
     state = {"fm": matcher}
     lock = threading.Lock()                       # the matcher is not thread-safe: one identification at a time
 
@@ -71,7 +81,7 @@ def create_app(matcher: Optional[FileMatcher] = None, max_bytes: int = MAX_BYTES
         * for large files, only the start and the end: multipart with the parts `head` and `tail` and the form field
           `filesize` (real size of the file in bytes). Send at least the first 256 KiB and the last 256 KiB
           (what the web page does); the matcher joins both parts and uses `filesize` as size. Containers
-          (ZIP, OLE2) that need data from the middle of the file are then only recognised by their generic type.
+          (ZIP, OLE2) are read through their directory at the end; entries in the missing middle cannot be read.
 
         Returns {"filename", "filesize", "category", "identifiers": [...], "details": [...]};
         identifiers[0] is the preferred MIME type. The name is used for extension rules only; it may be empty."""
