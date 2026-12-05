@@ -35,6 +35,7 @@ class FileMatcher:
     CONTAINER_PUIDS = {"x-fmt/263": "zip", "x-fmt/266": "gzip", "x-fmt/265": "tar", "fmt/111": "ole2",
                        "fmt/189": "zip"}
     APPLY_DROID_PRIORITY = True       # False: only the score decides (ignore HasPriorityOverFileFormatID)
+    SUPERSEDE_PARENTS = frozenset({"application/pdf", "image/jp2"})        # GeoPDF / Illustrator supersede the plain PDF match
     READ_CAP = 256 * 1024             # identify_file: at most this much of the head / tail is read
     SKIP_STAGE2_ON_SPECIFIC = False   # True: skip the "always" stage once a DROID "Specific" match exists
     PRUNE_STAGE2 = True              # True: "always" signatures are checked best score first and the stage stops as soon
@@ -310,7 +311,7 @@ class FileMatcher:
         return matches, content
 
     def _xml_root_matches(self, data, result_name):
-        """Tika root-XML without an XML parser: element name (+ namespace) -> MIME types. Score: 8 bits per character."""
+        """Tika root-XML without an XML parser: element name (+ namespace) -> MIME types. Score: 8 bits per character of the element name (+ of the namespace, if the entry names one)."""
         m = self.XML_ROOT.match(data, 0, self.XML_ROOT_SCAN)
         if not m:
             return []
@@ -327,7 +328,8 @@ class FileMatcher:
                 continue                                          # Tika: if a namespace is given, it must match
             if mime not in seen and mime in self.formats:
                 seen.add(mime)
-                out.append(self._result(result_name, mime, 8.0 * len(local), None, self.formats[mime]["source"], "xml-root"))
+                bits = 8.0 * len(local) + (8.0 * len(want) if want else 0.0)    # a matching namespace is evidence too
+                out.append(self._result(result_name, mime, bits, None, self.formats[mime]["source"], "xml-root"))
         return out
 
     def _result(self, result_name, puid, score, sig_id, source, method):
@@ -430,6 +432,23 @@ class FileMatcher:
 
     # --- Result record: filename, filesize, identifiers, details ---------------------
     PRONOM_URI = "https://www.nationalarchives.gov.uk/pronom/"
+    # Legacy or unregistered MIME types (Tika, DROID, older custom names) -> the type registered at IANA.
+    # identifiers[0] carries the registered type, the legacy name follows as second MIME identifier.
+    # plain application/x-hdf is ambiguous (HDF4 and HDF5), so the PRONOM entry decides
+    MIME_PREFERRED_BY_PUID = {"fmt/807": "application/vnd.hdfgroup.hdf5"}
+    MIME_PREFERRED = {
+        "application/x-sqlite3": "application/vnd.sqlite3",          # registered 2018, x-sqlite3 "must not be used"
+        "application/x-hdf;version=5": "application/vnd.hdfgroup.hdf5",   # registered 2026-03-17
+        "application/x-hdf5": "application/vnd.hdfgroup.hdf5",
+        "application/x-parquet": "application/vnd.apache.parquet",   # registered 2024-02-14
+        "application/x-grib": "application/grib",
+        "application/wmo-grib2": "application/grib",
+        "application/x-dbf": "application/vnd.dbf",
+        "application/dbase": "application/vnd.dbf",
+        "application/dbf": "application/vnd.dbf",
+        "application/shx": "application/vnd.shx",
+        "application/x-geopackage": "application/geopackage+sqlite3",
+    }
     _PRONOM_RE = re.compile(r"^(?:x-)?fmt/\d+$")
 
     @classmethod
@@ -438,8 +457,13 @@ class FileMatcher:
         (without parameters); a PRONOM PUID follows if the match has one."""
         if not match:
             return []
-        out, puid, mime = [], match.get("puid"), (match.get("mime") or "").split(";")[0].strip()
-        if mime:
+        out, puid, raw = [], match.get("puid"), (match.get("mime") or "").strip()
+        mime = raw.split(";")[0].strip()
+        preferred = (cls.MIME_PREFERRED_BY_PUID.get(puid) or cls.MIME_PREFERRED.get(re.sub(r"\s+", "", raw))
+                     or cls.MIME_PREFERRED.get(mime) or mime)
+        if preferred:
+            out.append({"value": preferred, "scheme": "MIME", "uri": None})
+        if mime and mime != preferred:                         # the legacy name stays available as second MIME identifier
             out.append({"value": mime, "scheme": "MIME", "uri": None})
         if puid and cls._PRONOM_RE.match(puid):
             out.append({"value": puid, "scheme": "PRONOM", "uri": cls.PRONOM_URI + puid})
@@ -449,7 +473,7 @@ class FileMatcher:
     def record(cls, matches, filename=None, size=None):
         """Result record of one file from the list returned by _match_list():
         {"filename", "filesize", "identifiers": [...], "details": [individual matches]}.
-        identifiers[0] is the preferred MIME type of the best match; "category" is the first (main) category of the best match, a string or None;
+        identifiers[0] is the preferred MIME type of the best match; "format_name" is its name and "category" is the first (main) category of the best match, a string or None;
         "details" holds all matches without the "file"/"size"/"category" keys that moved to the top level."""
         matches = matches or []
         if matches:
@@ -457,11 +481,12 @@ class FileMatcher:
             size = matches[0].get("size", size)
         details = [{k: v for k, v in m.items() if k not in ("file", "size", "category")} for m in matches]
         return {"filename": (Path(filename).name if filename else None) or None, "filesize": size,
+                "format_name": matches[0].get("name") if matches else None,
                 "category": (matches[0].get("category") or [None])[0] if matches else None,
                 "identifiers": cls.identifiers_of(matches[0] if matches else None), "details": details}
 
     def identify(self, data, filename=None, **kw):
-        """Identify `data` (bytes): result record {"filename", "filesize", "category", "identifiers", "details"}.
+        """Identify `data` (bytes): result record {"filename", "filesize", "format_name", "category", "identifiers", "details"}.
         size=N and head_len=H: `data` is the first H bytes of a file of N bytes joined with its last bytes (an upload
         cut to head + tail); containers (ZIP, OLE2) are then read through their directory at the end."""
         return self.record(self._match_list(data, filename, **kw), filename, kw.get("size", len(data)))
@@ -582,6 +607,69 @@ class FileMatcher:
                         "source": "droid", "method": "extension"})
         return out
 
+    EXT_BONUS_BITS = 24.0      # weak signature + matching file extension: this many bits are added to the score
+    EXT_BONUS_MAX_SCORE = 200.0  # only signatures below this score count as weak (strong ones need no confirmation)
+
+    @staticmethod
+    def _file_ext(filename):
+        return Path(filename).suffix.lower().lstrip(".") if filename else ""
+
+    def _ext_bonus(self, puid, ext, score):
+        """EXT_BONUS_BITS if the extension belongs to the format and the signature is weak, else 0."""
+        if not ext or score >= self.EXT_BONUS_MAX_SCORE:
+            return 0.0
+        return self.EXT_BONUS_BITS if ext in self._exts_of(puid) else 0.0
+
+    def _exts_of(self, puid):
+        """Lower-case extensions of a format (cached)."""
+        cache = self.__dict__.setdefault("_ext_sets", {})
+        got = cache.get(puid)
+        if got is None:
+            got = cache[puid] = frozenset(e.lower() for e in (self.formats.get(puid, {}).get("extensions") or ()))
+        return got
+
+    def _drop_superseded_parents(self, matches):
+        """A format that names a parent (<sub-class-of>, a MIME type or a PUID) and was found by its own signature or
+        root element supersedes the parent: RDF/XML next to SBOL, mzML next to imzML. Generic types do not supersede."""
+        parents = set()
+        for m in matches:
+            if m.get("method") in ("signature", "xml-root") and m["puid"] not in self.GENERIC_MIMES:
+                parents.update(self.formats.get(m["puid"], {}).get("parents") or ())
+        # only for XML formats (a MIME type ending in +xml) and for PUIDs: for binary formats the parent is often
+        # the better answer (tar / gtar, FITS, BMP, DXF) and stays
+        parents = {p for p in parents if p.endswith("+xml") or re.match(r"(?:x-)?fmt/\d+$", p)
+                   or p in self.SUPERSEDE_PARENTS}
+        parents.discard("application/xml")
+        parents -= set(self.EXT_REFINE)                        # these are refined by extension later (HDF5 + .hal)
+        if not parents:
+            return matches
+        return [m for m in matches
+                if m["puid"] not in parents and (m.get("mime") or "").split(";")[0] not in parents]
+
+    def _apply_extension_evidence(self, filename, matches):
+        """Signature matches are checked against the file extension: a matching extension confirms a weak signature
+        (score + EXT_BONUS_BITS, "ext": "match"); an extension the format does not list is marked "ext": "mismatch"
+        (the score stays). Formats without any known extension and files without extension get no key."""
+        ext = self._file_ext(filename)
+        if not ext:
+            return
+        parents = {p for m in matches for p in (self.formats.get(m["puid"], {}).get("parents") or ())}
+        for m in matches:
+            if not m.get("sigid"):
+                continue
+            exts = self._exts_of(m["puid"])
+            if not exts:
+                continue
+            bonus = self._ext_bonus(m["puid"], ext, m["score"])
+            if m["puid"] in parents or m["puid"] in self.GENERIC_MIMES:
+                bonus = 0.0                                    # a generic type / the parent of another match is not
+                                                               # lifted over the more specific type by its extension
+            if ext in exts:
+                m["score"] += bonus
+                m["ext"] = "match"
+            else:
+                m["ext"] = "mismatch"
+
     GLOB_RULE = True       # text file without any signature match: take the type from a unique extension / file name glob
 
     def _glob_matches(self, filename, data, result_name):
@@ -601,6 +689,23 @@ class FileMatcher:
         fmt = self.formats[mime]
         return [{"file": result_name, "name": fmt.get("name"), "puid": mime, "mime": mime, "category": fmt.get("category"),
                  "score": 0, "sigid": None, "source": fmt.get("source"), "method": "extension-glob"}]
+
+    # a generic container match plus a characteristic extension identifies the specific format
+    # (HDF5 + *.hal = HAL: HAL has no byte-level specification, only the HDF5 layer is certain)
+    EXT_REFINE = {"application/x-hdf": {"hal": "application/x-hal"},
+                  "application/vnd.shp": {"shx": "application/vnd.shx"}}   # .shx has the same magic number as .shp
+
+    def _refine_by_extension(self, filename, matches, result_name):
+        if not filename or not matches:
+            return matches
+        table = self.EXT_REFINE.get(matches[0].get("mime"))
+        mime = table.get(Path(filename).suffix.lstrip(".").lower()) if table else None
+        if not mime or mime not in self.formats or any(m.get("mime") == mime for m in matches):
+            return matches
+        fmt = self.formats[mime]
+        hit = {"file": result_name, "name": fmt.get("name"), "puid": mime, "mime": mime, "category": fmt.get("category"),
+               "score": 0, "sigid": None, "source": fmt.get("source"), "method": "extension-refine"}
+        return [hit] + matches
 
     def _always_by_score(self):
         """Signature ids of the "always" stage, highest score first (cached)."""
@@ -692,15 +797,25 @@ class FileMatcher:
             stages = [candidates]
         else:
             stages = [self.index.candidates(data), self.index.always]    # stage 1: trie, stage 2: always
+            if not self.PRUNE_STAGE2:
+                stages[1] = self.index.always | self.index.strip_candidates(data)
         prune = self.PRUNE_STAGE2 and not explicit
+        ext = self._file_ext(filename)
         best = 0.0
         for stage_no, stage in enumerate(stages):
             if prune and stage_no == 1:                                  # best signatures first, see PRUNE_STAGE2
                 stage = self._always_by_score()
+                extra = self.index.strip_candidates(data)                # start after BOM / white space
+                if extra:
+                    sc = lambda i: -lookup[i]["score"]
+                    stage = sorted(set(stage) | {i for i in extra if i in lookup}, key=sc)
                 best = max((m["score"] for m in matches), default=0.0)
             for sig_id in stage:
-                if prune and stage_no == 1 and lookup[sig_id]["score"] < best:
-                    break                                                # nothing that follows can reach `best`
+                if prune and stage_no == 1 and lookup[sig_id]["score"] + self._ext_bonus(
+                        lookup[sig_id]["puid"], ext, lookup[sig_id]["score"]) < best:
+                    if not ext:
+                        break                                            # sorted: nothing that follows can reach `best`
+                    continue                                             # may still gain the extension bonus: keep looking
                 t0 = time.perf_counter()
                 n_before = len(matches)
                 self._check(data, sig_id, lookup, result_name, cache, matches)
@@ -715,8 +830,16 @@ class FileMatcher:
         if not explicit and self.xml_roots and target == "file":
             xm = self._xml_root_matches(data, result_name)
             if xm:                                                # the root element refines the generic application/xml
-                matches = [m for m in matches if m["puid"] != "application/xml"] + xm
+                drop = {"application/xml", "text/xml"}
+                if not any(m["mime"].split(";")[0] == "application/rdf+xml" for m in xm):
+                    drop.add("application/rdf+xml")           # RDF metadata embedded in another XML (CellML 1.1 ...)
+                matches = [m for m in matches if m["puid"] != "application/xml"
+                           and (m.get("mime") or "").split(";")[0] not in drop] + xm
+        if matches and target == "file" and not explicit:
+            matches = self._drop_superseded_parents(matches)
         if matches:
+            if target == "file" and not explicit:
+                self._apply_extension_evidence(filename, matches)
             matches.sort(key=self._rank)
             if target == "file":
                 main = next((m for m in matches if m["puid"] in self.CONTAINER_PUIDS), None)
@@ -739,6 +862,7 @@ class FileMatcher:
                 matches = [m for m in matches if m["puid"] not in drop]
             if self.MIME_FROM_OTHER_SOURCE:
                 self._fill_missing_mime(matches)
+            matches = self._refine_by_extension(filename, matches, result_name)
         elif text_fallback and target == "file" and not explicit:
             matches.extend(self._extension_matches(filename, result_name))   # like DROID: extension if no signature fits
             if not matches:

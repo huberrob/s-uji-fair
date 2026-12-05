@@ -44,6 +44,16 @@ class SequenceMatcher:
         if sig_id in self.failed:
             return None
         self._spent = 0
+        pf = sequence.get("prefilter")
+        if pf is not None:                                        # required literal: one find() instead of the regex
+            key = ("pf", pf)
+            found = cache.get(key) if cache is not None else None
+            if found is None:
+                found = any(data.find(x, pf[1]) >= 0 for x in pf[0])
+                if cache is not None:
+                    cache[key] = found
+            if not found:
+                return None
         memo = {}                                                 # fragment-chain results, shared by all anchor tries
         a = sequence["anchor"]
         n = len(data)

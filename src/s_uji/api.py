@@ -16,7 +16,7 @@ from typing import Optional
 
 if __package__ in (None, ""):                      # started as a script (IDE "run file"): add src/ to the path
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    from matcher import FileMatcher
+    from s_uji.matcher import FileMatcher
 else:
     from .matcher import FileMatcher
 
@@ -31,7 +31,7 @@ except ImportError as e:                           # pragma: no cover
 MAX_BYTES = int(os.environ.get("S_UJI_MAX_BYTES", 32 * 1024 * 1024))   # upload limit (bytes)
 # Origins of web pages that may call the API from a browser (CORS), comma separated; "*" = any origin.
 # The page served by this API itself (GET /) is same-origin and needs no entry.
-DEFAULT_CORS_ORIGINS = ["http://localhost", "https://localhost"]
+DEFAULT_CORS_ORIGINS = ["http://localhost:3000", "https://localhost:3000"]
 CORS_ORIGINS = [o.strip() for o in os.environ.get("S_UJI_CORS_ORIGINS", "").split(",") if o.strip()] or DEFAULT_CORS_ORIGINS
 
 
@@ -79,8 +79,8 @@ def create_app(matcher: Optional[FileMatcher] = None, max_bytes: int = MAX_BYTES
           `filename` overrides the name of the upload),
         * the raw bytes as request body (any other Content-Type) plus `?filename=name.ext`,
         * for large files, only the start and the end: multipart with the parts `head` and `tail` and the form field
-          `filesize` (real size of the file in bytes). Send at least the first 256 KiB and the last 256 KiB
-          (what the web page does); the matcher joins both parts and uses `filesize` as size. Containers
+          `filesize` (real size of the file in bytes). Send the first and the last 1 MiB
+          (what the web page does; at least 256 KiB / 128 KiB are needed for the signatures); the matcher joins both parts and uses `filesize` as size. Containers
           (ZIP, OLE2) are read through their directory at the end; entries in the missing middle cannot be read.
 
         Returns {"filename", "filesize", "category", "identifiers": [...], "details": [...]};

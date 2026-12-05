@@ -304,6 +304,158 @@ class Score:
         except Exception:
             return 0.0
 
+    STRIP_WS = frozenset(b" \t\r\n")
+
+    @staticmethod
+    def _first_set(seq, icase):
+        """(set of possible first bytes, can match empty) of a parsed regex part, or None if unknown."""
+        acc = set()
+        for op, av in seq:
+            if op == _sp.LITERAL:
+                acc.add(av)
+                if icase and chr(av).isalpha():
+                    acc.add(ord(chr(av).swapcase()))
+                return acc, False
+            if op == _sp.IN:
+                if icase:
+                    return None
+                for iop, iav in av:
+                    if iop == _sp.LITERAL:
+                        acc.add(iav)
+                    elif iop == _sp.RANGE:
+                        acc.update(range(iav[0], iav[1] + 1))
+                    else:
+                        return None
+                return acc, False
+            if op == _sp.BRANCH:
+                nullable = False
+                for b in av[1]:
+                    r = Score._first_set(b, icase)
+                    if r is None:
+                        return None
+                    acc |= r[0]
+                    nullable = nullable or r[1]
+                if not nullable:
+                    return acc, False
+                continue
+            if op == _sp.SUBPATTERN:
+                r = Score._first_set(av[3], icase)
+                if r is None:
+                    return None
+                acc |= r[0]
+                if not r[1]:
+                    return acc, False
+                continue
+            if op in (_sp.MAX_REPEAT, _sp.MIN_REPEAT):
+                r = Score._first_set(av[2], icase)
+                if r is None:
+                    return None
+                acc |= r[0]
+                if av[0] >= 1 and not r[1]:
+                    return acc, False
+                continue
+            return None                                   # anchors, lookaheads, ANY, negated classes ...
+        return acc, True
+
+    @staticmethod
+    def _literal_bytes(seq):
+        """Bytes of a part that consists only of literals (groups unwrapped), else None."""
+        out = bytearray()
+        for op, av in seq:
+            if op == _sp.LITERAL:
+                out.append(av)
+            elif op == _sp.SUBPATTERN:
+                inner = Score._literal_bytes(av[3])
+                if inner is None:
+                    return None
+                out += inner
+            else:
+                return None
+        return bytes(out)
+
+    @staticmethod
+    def strip_hint(rx: bytes, limit: int = 16):
+        """For regexes that begin with an optional UTF-8 BOM and/or optional white space: the tuple of possible
+        beginnings (byte strings) of what follows once BOM and white space are stripped, else None.
+        Only a literal run (up to 8 bytes) or a first-byte set; None if it could match empty or start with a
+        stripped byte (then stripping could overshoot the real start)."""
+        try:
+            parsed = _sp.parse(rx)
+        except Exception:
+            return None
+        if parsed.state.flags & re.IGNORECASE:
+            return None
+        items, i, consumed = list(parsed), 0, False
+        if i < len(items) and items[i][0] == _sp.MAX_REPEAT and items[i][1][:2] == (0, 1) \
+                and Score._literal_bytes(items[i][1][2]) == b"\xef\xbb\xbf":
+            i, consumed = i + 1, True
+        if i < len(items) and items[i][0] == _sp.MAX_REPEAT and items[i][1][0] == 0 \
+                and items[i][1][1] == _sp.MAXREPEAT:
+            body = items[i][1][2]
+            if len(body) == 1 and body[0][0] == _sp.IN and all(
+                    k == _sp.LITERAL and v in Score.STRIP_WS for k, v in body[0][1]):
+                i, consumed = i + 1, True
+        rest = items[i:]
+        if not consumed or not rest:
+            return None
+        bad = Score.STRIP_WS | {0xEF}
+        run = bytearray()
+        for op, av in rest:
+            if op == _sp.LITERAL:
+                run.append(av)
+            elif op == _sp.IN and len(av) == 1 and av[0][0] == _sp.LITERAL:
+                run.append(av[0][1])
+            else:
+                break
+        if run:
+            return None if run[0] in bad else (bytes(run[:8]),)
+        r = Score._first_set(rest, False)
+        if r is None or r[1] or not r[0] or len(r[0]) > limit or r[0] & bad or any(b > 255 for b in r[0]):
+            return None
+        return tuple(bytes([b]) for b in sorted(r[0]))
+
+    @staticmethod
+    def required_literal(rx: bytes, min_len: int = 4):
+        """What every match of the regex must contain (DROID: the longest unambiguous sequence of a fragment):
+        a tuple of byte strings of which at least ONE must occur (a single literal, or the branches of an
+        alternative made of literals), else None. Only literal runs outside optional parts count; the choice
+        is the candidate whose shortest literal is longest. None for (?i) and for literals below `min_len`."""
+        try:
+            parsed = _sp.parse(rx)
+        except Exception:
+            return None
+        if parsed.state.flags & re.IGNORECASE:
+            return None
+        found = []                                     # tuples of alternatives
+
+        def walk(seq):
+            run = bytearray()
+
+            def flush():
+                if run:
+                    found.append((bytes(run),))
+                    run.clear()
+            for op, av in seq:
+                if op == _sp.LITERAL:
+                    run.append(av)
+                    continue
+                if op == _sp.IN and len(av) == 1 and av[0][0] == _sp.LITERAL:
+                    run.append(av[0][1])
+                    continue
+                flush()
+                if op == _sp.SUBPATTERN:
+                    walk(av[3])                        # a group that must match: its literals are required
+                elif op in (_sp.MAX_REPEAT, _sp.MIN_REPEAT) and av[0] >= 1:
+                    walk(av[2])
+                elif op == _sp.BRANCH:
+                    alts = [Score._literal_bytes(br) for br in av[1]]
+                    if all(alts):
+                        found.append(tuple(alts))
+            flush()
+        walk(parsed)
+        best = max(found, key=lambda alts: min(len(x) for x in alts), default=None)
+        return best if best and min(len(x) for x in best) >= min_len else None
+
     @staticmethod
     def first_bytes(rx: bytes, limit: int = 16):
         """Set of possible first bytes of a regex as a tuple of 1-byte strings, else None

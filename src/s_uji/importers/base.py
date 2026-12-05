@@ -141,6 +141,10 @@ class SignatureImporter:
             if hint:
                 hi = None if a["max_offset"] is None or a["left_max"] is None else a["max_offset"] + a["left_max"]
                 out.append(("bof", hint, a["min_offset"] + a["left_min"], hi))
+            if a["type"] == "regex" and a["min_offset"] == a["max_offset"] == 0 and not a["left_max"]:
+                strip = Score.strip_hint(a["pattern"])         # BOM / white space in front: start after them
+                if strip:
+                    out.append(("strip", strip, 0, 0))
         elif a["hint"] and a["max_offset"] is not None and a["right_max"] is not None:
             out.append(("eof", a["hint"], a["min_offset"] + a["right_min"], a["max_offset"] + a["right_max"]))
         return out
@@ -152,7 +156,7 @@ class SignatureImporter:
         if not add_to_file_index:
             return record
         plen = lambda h: min(len(x) for x in h) if isinstance(h, tuple) else len(h)
-        for ref, pat, lo, hi in sorted(options, key=lambda o: (-plen(o[1]), o[2] != o[3])):
+        for ref, pat, lo, hi in sorted(options, key=lambda o: (o[0] == "strip", -plen(o[1]), o[2] != o[3])):
             pats = pat if isinstance(pat, tuple) else (pat,)
             # whether it can be indexed depends only on (ref, lo, hi): the first attempt decides
             if self.index.add(ref, pats[0], sig_id, lo, hi):
@@ -162,7 +166,27 @@ class SignatureImporter:
                 break
         else:
             self.index.always.add(sig_id)
+            self._prefilter(record)
         return record
+
+    PREFILTER_WINDOW = 256                  # regexes with a window up to this width are cheap enough without it
+    PREFILTER_ALTERNATIVES = 6
+
+    @staticmethod
+    def _prefilter(record):
+        """Unindexed signatures: for each expensive regex sequence, the literals of which one must occur in the data
+        for the sequence to match at all (see Score.required_literal). Checked per sequence, in sequence order,
+        by SequenceMatcher with one bytes.find before the regex runs."""
+        for seq in record["sequences"]:
+            a = seq["anchor"]
+            if a["type"] != "regex" or seq["pos"] != 1:
+                continue
+            width = None if a["max_offset"] is None else a["max_offset"] - a["min_offset"]
+            if width is not None and width <= SignatureImporter.PREFILTER_WINDOW and b"}?" not in a["pattern"]:
+                continue
+            lits = Score.required_literal(a["pattern"])
+            if lits and len(lits) <= SignatureImporter.PREFILTER_ALTERNATIVES:
+                seq["prefilter"] = (lits, a["min_offset"] if seq["reference"] == "bof" else 0)
 
     def report(self):
         c = Counter(str(r).split(":")[0][:50] for _, r in self.skipped)

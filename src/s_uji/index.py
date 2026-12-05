@@ -1,6 +1,8 @@
 """One trie index over the anchor literals of all sources (+ an "always" set for signatures that cannot be indexed)."""
 from __future__ import annotations
 
+import re
+
 
 
 class TrieNode:
@@ -18,11 +20,13 @@ class AnchorIndex:
       eof_fixed   distance anchor end -> end of file (one entry per distance of a narrow window), reversed patterns
       always      not indexable (unbounded, window too wide, regex without literal)"""
     MAX_WINDOW_END = 4096          # BOF windows that end further back are not indexed
+    STRIP = re.compile(rb"(?:\xef\xbb\xbf)?[ \t\r\n]*")
     MAX_EOF_WINDOW = 64            # EOF windows up to this width are indexed (one entry per distance from the end)
 
     def __init__(self):
         self.bof_fixed, self.eof_fixed = {}, {}
         self.bof_window, self.bof_window_max = TrieNode(), 0
+        self.strip = TrieNode()                      # beginnings after BOM and white space (see candidates)
         self.always = set()
         self._wfilter, self._wcount = None, 0       # see _window_filter
 
@@ -37,7 +41,9 @@ class AnchorIndex:
         """True if indexed. Otherwise the caller has to put the signature into `always`."""
         if not pattern or hi is None:
             return False
-        if ref == "bof":
+        if ref == "strip":
+            self._insert(self.strip, pattern, sig_id)
+        elif ref == "bof":
             if lo == hi:
                 self._insert(self.bof_fixed.setdefault(lo, TrieNode()), pattern, sig_id)
             elif hi <= self.MAX_WINDOW_END:
@@ -169,6 +175,25 @@ class AnchorIndex:
                 pos = data.find(byte, pos + 1, end)
         return out
 
+    def strip_candidates(self, data):
+        """Signatures that start after an optional BOM and white space (JSON, XML, text formats). Kept apart from
+        candidates(): the matcher checks them in the "always" stage (best score first, pruned), as before."""
+        out, n = set(), len(data)
+        if self.strip.kids and n:
+            node, i = self.strip, self.STRIP.match(data).end()      # once per file: offset after BOM and white space
+            while i < n:
+                node = node.kids.get(data[i])
+                if node is None:
+                    break
+                if node.ids:
+                    out.update(node.ids)
+                i += 1
+        return out
+
+    @staticmethod
+    def _count(node):
+        return len(node.ids) + sum(AnchorIndex._count(k) for k in node.kids.values())
+
     def stats(self):
         return {"bof_fixed_offsets": len(self.bof_fixed), "eof_fixed_offsets": len(self.eof_fixed),
-                "bof_window_max": self.bof_window_max, "always": len(self.always)}
+                "bof_window_max": self.bof_window_max, "strip": self._count(self.strip), "always": len(self.always)}

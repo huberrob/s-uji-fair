@@ -312,9 +312,18 @@ class TikaImporter(SignatureImporter):
     # --- Path -> signature ------------------------------------------------------
     def _sequence(self, leaf, sig_id, key):
         lo, hi = leaf["lo"], leaf["hi"]
+        ref = "bof"
+        if lo < 0 or hi < 0:                       # extension: negative offsets count back from the end of the file
+            if not (lo <= hi < 0 or (lo < 0 and hi == -1)):
+                raise Unsupported(f"offset {lo}:{hi}")
+            ref = "eof"
+            alen = 1 if leaf["kind"] == "regex" else len(leaf["lit"])
+            lo, hi = (max(0, -hi - alen) if leaf["kind"] != "regex" else 0), -lo - (alen if leaf["kind"] != "regex" else 0)
+            if hi < lo:
+                raise Unsupported("window smaller than the pattern")
         if leaf["kind"] == "regex":
             rx = leaf["regex"]
-            return self._make_sequence(sig_id, key, 1, "bof", lo, hi, ("regex", rx, self.REGEX_EXTENT, 0),
+            return self._make_sequence(sig_id, key, 1, ref, lo, hi, ("regex", rx, self.REGEX_EXTENT, 0),
                                        hint=TikaDecoder.leading_literal(rx))
         lit, mask = leaf["lit"], leaf["mask"]
         L = len(lit)
@@ -322,16 +331,16 @@ class TikaImporter(SignatureImporter):
             rx = b"".join(b"[%s%s]" % (bytes([c]), bytes([c - 32])) if 97 <= c <= 122 else re.escape(bytes([c]))
                           for c in lit)
             bits = 8.0 * L - sum(1 for c in lit if 97 <= c <= 122)
-            return self._make_sequence(sig_id, key, 1, "bof", lo, hi, ("regex", rx, L, 0), anchor_bits=bits)
+            return self._make_sequence(sig_id, key, 1, ref, lo, hi, ("regex", rx, L, 0), anchor_bits=bits)
         s, e = TikaDecoder.longest_exact(mask)
         popcount = lambda a, b: float(sum(bin(x).count("1") for x in mask[a:b]))
         if e == s:                                 # no exact bytes (e.g. partial masks only)
-            return self._make_sequence(sig_id, key, 1, "bof", lo, hi,
+            return self._make_sequence(sig_id, key, 1, ref, lo, hi,
                                        ("regex", TikaDecoder.byte_regex(lit, mask, 0, L), L, 0),
                                        anchor_bits=popcount(0, L))
         left = (TikaDecoder.byte_regex(lit, mask, 0, s), s, s, popcount(0, s)) if s > 0 else None
         right = (TikaDecoder.byte_regex(lit, mask, e, L), L - e, L - e, popcount(e, L)) if e < L else None
-        return self._make_sequence(sig_id, key, 1, "bof", lo, hi, lit[s:e], left, right,
+        return self._make_sequence(sig_id, key, 1, ref, lo, hi, lit[s:e], left, right,
                                    anchor_bits=popcount(s, e))
 
     def build_signature(self, path, mime, sig_id=None, add_to_file_index=True):
