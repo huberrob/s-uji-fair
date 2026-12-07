@@ -31,7 +31,7 @@ except ImportError as e:                           # pragma: no cover
 MAX_BYTES = int(os.environ.get("S_UJI_MAX_BYTES", 32 * 1024 * 1024))   # upload limit (bytes)
 # Origins of web pages that may call the API from a browser (CORS), comma separated; "*" = any origin.
 # The page served by this API itself (GET /) is same-origin and needs no entry.
-DEFAULT_CORS_ORIGINS = ["http://localhost:3000", "https://localhost:3000"]
+DEFAULT_CORS_ORIGINS = ["http://localhost", "https://localhost"]
 CORS_ORIGINS = [o.strip() for o in os.environ.get("S_UJI_CORS_ORIGINS", "").split(",") if o.strip()] or DEFAULT_CORS_ORIGINS
 
 
