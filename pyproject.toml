@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "s-uji"
+version = "1.0.0"
+description = "File type identification for FAIR assessment (F-UJI): DROID (PRONOM) and Tika-style signatures in one matcher"
+readme = "README.md"
+keywords = ["file format identification", "PRONOM", "DROID", "MIME", "FAIR", "F-UJI", "digital preservation"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Topic :: System :: Archiving",
+    "Intended Audience :: Science/Research",
+]
+# license / authors: to be added by the maintainer
+requires-python = ">=3.9"
+dependencies = []
+
+[project.optional-dependencies]
+regex = ["regex"]
+api = ["fastapi", "uvicorn", "python-multipart"]
+test = ["pytest", "httpx", "fastapi", "python-multipart"]
+
+[project.scripts]
+s-uji = "s_uji.cli:main"
+s-uji-api = "s_uji.api:main"
+
+[project.urls]
+Homepage = "https://github.com/huberrob/suji"
+Issues = "https://github.com/huberrob/suji/issues"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+s_uji = ["signatures/**/*", "web/*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
