@@ -35,7 +35,3 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 s_uji = ["signatures/**/*", "web/*"]
-
-[tool.pytest.ini_options]
-pythonpath = ["src"]
-testpaths = ["tests"]
