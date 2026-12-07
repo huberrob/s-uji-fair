@@ -131,7 +131,7 @@ XML are loaded as additional sources. The rules are under "Rules for custom.xml"
 ## Release
 
 `python -m build && twine check dist/*`; the GitHub workflow `publish.yml` uploads to PyPI when a GitHub release is
-published (PyPI "trusted publishing": project `s-uji`, repository `huberrob/suji`, workflow `publish.yml`, environment `pypi`).
+published (PyPI "trusted publishing": project `s-uji-fair`, repository `huberrob/suji`, workflow `publish.yml`, environment `pypi`).
 
 ## Extension rule
 
