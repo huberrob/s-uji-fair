@@ -23,6 +23,7 @@ from .importers.droid import DroidImporter
 from .importers.tika import TikaImporter
 from .index import AnchorIndex
 from .sequence import SequenceMatcher
+from .updater import SignatureUpdater
 from .util import Mime, Util
 
 def code_stamp():
@@ -61,6 +62,9 @@ class FileMatcher:
         sources: None = everything found ("droid" + one source per sub folder), else a list of names.
         Returns (sources tuple, droid file, container file, {source: [XML files]})."""
         folders = {}
+        if sources is None or "droid" in sources or "tika" in sources:        # fetch missing DROID / Tika files (see updater.py)
+            SignatureUpdater.ensure(signatures, droid=not droid_path and (sources is None or "droid" in sources),
+                                    tika=not tika_path and (sources is None or "tika" in sources))
         try:
             folders = Util.mime_folders(signatures)
         except FileNotFoundError:
