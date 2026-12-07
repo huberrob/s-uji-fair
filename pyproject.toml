@@ -3,7 +3,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "s-uji"
+name = "s-uji-fair"
 version = "1.0.0"
 description = "File type identification for FAIR assessment (F-UJI): DROID (PRONOM) and Tika-style signatures in one matcher"
 readme = "README.md"
