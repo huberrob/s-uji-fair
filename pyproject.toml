@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "s-uji-fair"
-version = "1.0.0"
+version = "1.0.3"
 description = "File type identification for FAIR assessment (F-UJI): DROID (PRONOM) and Tika-style signatures in one matcher"
 readme = "README.md"
 keywords = ["file format identification", "PRONOM", "DROID", "MIME", "FAIR", "F-UJI", "digital preservation"]
