@@ -8,6 +8,7 @@ Start:  python -m s_uji.api [--host 127.0.0.1] [--port 8000]      (or: uvicorn s
 """
 from __future__ import annotations
 
+import getpass
 import os
 import sys
 import threading
@@ -17,30 +18,54 @@ from typing import Optional
 if __package__ in (None, ""):                      # started as a script (IDE "run file"): add src/ to the path
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     from s_uji.matcher import FileMatcher
+    from s_uji import auth as authlib
 else:
     from .matcher import FileMatcher
+    from . import auth as authlib
 
 try:
-    from fastapi import FastAPI, HTTPException, Query, Request
+    from fastapi import Depends, FastAPI, HTTPException, Query, Request
+    from fastapi.security import HTTPBasic, HTTPBasicCredentials
     from fastapi.concurrency import run_in_threadpool
     from fastapi.middleware.cors import CORSMiddleware
     from fastapi.responses import HTMLResponse
 except ImportError as e:                           # pragma: no cover
-    raise ImportError("the REST API needs FastAPI: pip install s-uji[api]") from e
+    raise ImportError("the REST API needs FastAPI: pip install s-uji-fair[api]") from e
 
 MAX_BYTES = int(os.environ.get("S_UJI_MAX_BYTES", 32 * 1024 * 1024))   # upload limit (bytes)
 # Origins of web pages that may call the API from a browser (CORS), comma separated; "*" = any origin.
 # The page served by this API itself (GET /) is same-origin and needs no entry.
-DEFAULT_CORS_ORIGINS = ["http://localhost", "https://localhost"]
+DEFAULT_CORS_ORIGINS = ["http://localhost:3000", "https://localhost:3000"]
 CORS_ORIGINS = [o.strip() for o in os.environ.get("S_UJI_CORS_ORIGINS", "").split(",") if o.strip()] or DEFAULT_CORS_ORIGINS
 
 
 def create_app(matcher: Optional[FileMatcher] = None, max_bytes: int = MAX_BYTES,
-               cors_origins: Optional[list] = None) -> FastAPI:
+               cors_origins: Optional[list] = None, users=None, auth: bool = True) -> FastAPI:
     """matcher=None: FileMatcher.cached() on the first request (the signatures shipped with the package).
-    cors_origins: origins allowed to call the API from a browser (default: S_UJI_CORS_ORIGINS or localhost:3000)."""
-    app = FastAPI(title="s_uji", version="0.1.0",
+    cors_origins: origins allowed to call the API from a browser (default: S_UJI_CORS_ORIGINS or localhost:3000).
+    auth: HTTP Basic authentication for all endpoints (False = open). users: path of the users file (see auth.py)
+    or a dict {user: password}; default: S_UJI_USERS, else config/user.txt of the package (user demo)."""
+    if auth:
+        user_map, user_file = (dict(users), None) if isinstance(users, dict) else authlib.load_users(users)
+        security, throttle = HTTPBasic(realm="s-uji"), authlib.Throttle()
+        dummy = authlib.hash_password("x", iterations=1000)           # same work for unknown users (no timing hint)
+
+        def require_login(request: Request, cred: HTTPBasicCredentials = Depends(security)):
+            client = request.client.host if request.client else "?"
+            if throttle.blocked(client):
+                raise HTTPException(429, "too many failed logins; wait a minute", headers={"Retry-After": "60"})
+            stored = user_map.get(cred.username)
+            ok = authlib.check_password(cred.password, stored if stored is not None else dummy)
+            if stored is None or not ok:
+                throttle.failed(client)
+                raise HTTPException(401, "wrong user name or password", headers={"WWW-Authenticate": 'Basic realm="s-uji"'})
+            return cred.username
+        dependencies = [Depends(require_login)]
+    else:
+        dependencies = []
+    app = FastAPI(title="s_uji", version="0.1.0", dependencies=dependencies,
                   description="File type identification with DROID (PRONOM) and Tika-style signatures.")
+    app.state.auth_users = user_map if auth else None
     app.add_middleware(CORSMiddleware, allow_origins=CORS_ORIGINS if cors_origins is None else cors_origins,
                        allow_credentials=False,           # no cookies or logins are used; "*" would be refused with credentials
                        allow_methods=["GET", "POST"], allow_headers=["*"])
@@ -121,7 +146,7 @@ def create_app(matcher: Optional[FileMatcher] = None, max_bytes: int = MAX_BYTES
     return app
 
 
-app = create_app()
+app = create_app()                                  # S_UJI_USERS = users file; without it config/user.txt of the package
 
 
 def main(argv=None):
@@ -129,9 +154,23 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="s_uji REST API")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8000)
+    ap.add_argument("--users", help="users file, lines 'user = password' (default: S_UJI_USERS, else the package's config/user.txt)")
+    ap.add_argument("--no-auth", action="store_true", help="no login at all (only behind a proxy that does the login)")
+    ap.add_argument("--hash-password", action="store_true", help="ask for a password, print its hash for the users file, exit")
     args = ap.parse_args(sys.argv[1:] if argv is None else argv)
+    if args.hash_password:
+        pw = getpass.getpass("Password: ")
+        if pw != getpass.getpass("Repeat: "):
+            sys.exit("not the same")
+        print(authlib.hash_password(pw))
+        return
     import uvicorn
-    uvicorn.run(app, host=args.host, port=args.port)
+    served = create_app(users=args.users, auth=not args.no_auth)
+    if args.no_auth:
+        print("WARNING: authentication is switched off", file=sys.stderr)
+    elif authlib.has_demo_login(served.state.auth_users):
+        print("WARNING: login demo / demo is active; use your own users file (--users FILE, see README)", file=sys.stderr)
+    uvicorn.run(served, host=args.host, port=args.port)
 
 
 if __name__ == "__main__":

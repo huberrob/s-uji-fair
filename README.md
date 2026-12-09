@@ -1,7 +1,7 @@
 # s-uji
 
 File type identification for FAIR assessment (F-UJI): DROID (PRONOM) and Tika-style signatures in one matcher.
-Install: `pip install -e .` (distribution `s-uji`, import `s_uji`, commands `s-uji` and `s-uji-api`).
+Install: `pip install s-uji-fair` (from a checkout: `pip install -e .`). Distribution `s-uji-fair`, import `s_uji`, commands `s-uji` and `s-uji-api`.
 
 ## Layout
 
@@ -15,9 +15,12 @@ src/s_uji/        package (pip install -e .)
   util.py                Util, Mime, Unsupported
   cli.py                 python -m s_uji [folder]
   api.py                 REST API (FastAPI): POST /identify, GET /health
+  auth.py                HTTP Basic login of the API (users from config/user.txt)
+  config/user.txt        default users file (demo / demo)
   importers/             base.py, droid.py, tika.py   (one file per signature format)
   updater.py             SignatureUpdater: downloads missing DROID / Tika files
   signatures/            data (shipped with the wheel), see "Signatures" below
+docs/                    browser version (Pyodide), see below
 tools/                   helper scripts
 tests/                   pytest -q   (samples, regex safety, extension rule, unit tests)
 benchmarks/              droid_benchmark.py, results/
@@ -66,6 +69,32 @@ pip install -e .[api]
 python -m s_uji.api --port 8000          # or: uvicorn s_uji.api:app;  docs: http://127.0.0.1:8000/docs
 ```
 
+### Login (HTTP Basic)
+
+All endpoints need a login. The users are read from a text file, one per line (`user = password`, `#` = comment).
+The package ships `config/user.txt` with the user `demo` / `demo` (the API prints a warning while that login is active):
+
+```
+# user = password (hash from  s-uji-api --hash-password, or plain text)
+demo  = demo
+alice = pbkdf2_sha256$600000$<salt>$<hash>
+```
+
+```
+s-uji-api --hash-password                          # asks for the password, prints the hash
+s-uji-api --users /etc/s-uji/user.txt --port 8000  # or: S_UJI_USERS=/etc/s-uji/user.txt (also for uvicorn s_uji.api:app)
+curl -u alice:secret -F "file=@document.pdf" https://example.org/identify
+```
+
+Without `--users` / `S_UJI_USERS` the file inside the package is used (`site-packages/s_uji/config/user.txt`): edit it there
+or, better, keep your own file outside the package (it would be overwritten by an update). Put your own users in and
+remove `demo` before the API can be reached from outside.
+
+`--no-auth` switches the login off (only if a proxy in front does it). Notes: Basic authentication sends the password with
+every request, so use HTTPS (Apache/nginx as proxy). A client with more than 10 failed logins per minute gets 429. Users
+are read once at start (restart after changing the file). Browser pages on another origin send the header
+`Authorization` (CORS allows it, see `S_UJI_CORS_ORIGINS`).
+
 `POST /identify` identifies by value (file name + bytes) and returns the record shown above:
 
 ```
@@ -90,6 +119,22 @@ The file name is only used for extension rules and may be left out. Larger uploa
 (default 32 MB) give 413. `GET /health` reports the loaded signatures. A browser page on another origin may call the API if its origin is listed in `S_UJI_CORS_ORIGINS`
 (comma separated, default `http://localhost:3000,https://localhost:3000`; `*` = any). The matcher is not thread-safe, so
 identifications run one after the other.
+
+## Browser version (no upload)
+
+`docs/` holds a page that runs s-uji completely in the browser with [Pyodide](https://pyodide.org) (Python as WebAssembly):
+files are read in memory on the user's computer and never sent anywhere; only the first and last 256 KiB of large files
+are looked at. Nothing is installed; the browser loads Pyodide once (about 10 MB, then cached) and builds the signature
+index (a few seconds).
+
+```
+python tools/build_browser.py            # builds the wheel into docs/wheel/ (repeat after every release)
+python -m http.server -d docs 8000       # http://localhost:8000/   (file:// does not work: web workers need http)
+```
+
+Publish with GitHub Pages: *Settings -> Pages -> Deploy from a branch -> `main` / `/docs`*. `docs/worker.js` loads Pyodide
+from a CDN (`PYODIDE` at the top); copy the Pyodide core files next to it and change that URL to work fully offline.
+The page can be checked in the browser's network tab: after loading, identifying files makes no requests.
 
 ## Signatures
 

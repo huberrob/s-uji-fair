@@ -1,0 +1,6 @@
+# Users of the REST API (HTTP Basic login), one per line:   user = password
+# The password is a hash made with  s-uji-api --hash-password  (pbkdf2_sha256$...) or plain text.
+# Lines starting with # are comments (a # or ; inside a password is part of it).
+# This is the default file; use your own with  s-uji-api --users FILE  or  S_UJI_USERS=FILE.
+# CHANGE OR REMOVE THE demo USER before the API is reachable from outside.
+demo = demo

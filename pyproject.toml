@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "s-uji-fair"
-version = "1.0.2"
+version = "1.0.0"
 description = "File type identification for FAIR assessment (F-UJI): DROID (PRONOM) and Tika-style signatures in one matcher"
 readme = "README.md"
 keywords = ["file format identification", "PRONOM", "DROID", "MIME", "FAIR", "F-UJI", "digital preservation"]
@@ -34,4 +34,8 @@ Issues = "https://github.com/huberrob/suji/issues"
 where = ["src"]
 
 [tool.setuptools.package-data]
-s_uji = ["signatures/**/*", "web/*"]
+s_uji = ["signatures/**/*", "web/*", "config/*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
