@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>s-uji: file format identification</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 52rem; margin: 2rem auto; padding: 0 1rem; color: #1c1c1c; }
+  h1 { font-size: 1.4rem; margin-bottom: .2rem; }
+  p.sub { margin-top: 0; color: #555; }
+  #drop { border: 2px dashed #888; border-radius: 10px; padding: 2.5rem 1rem; text-align: center; color: #555; cursor: pointer; }
+  #drop.over { background: #eef5ff; border-color: #2a6fdb; }
+  .card { border: 1px solid #ddd; border-radius: 8px; padding: .8rem 1rem; margin: 1rem 0; }
+  .card h2 { font-size: 1.05rem; margin: 0 0 .4rem; word-break: break-all; }
+  .mime { font-size: 1.15rem; font-weight: 600; }
+  .tag { display: inline-block; background: #eef; border-radius: 4px; padding: 0 .4rem; margin-right: .3rem; font-size: .85rem; }
+  table { border-collapse: collapse; width: 100%; font-size: .88rem; margin-top: .5rem; }
+  th, td { text-align: left; padding: .2rem .5rem; border-bottom: 1px solid #eee; }
+  .err { color: #b00020; }
+  .note { font-size: .85rem; color: #666; }
+  details summary { cursor: pointer; color: #2a6fdb; }
+</style>
+</head>
+<body>
+<h1>s-uji: file format identification</h1>
+<p class="sub">Only the start and the end of a file are sent, never the whole file (for files larger than
+<span id="lim"></span>).</p>
+
+<div id="drop">Drop files here or click to choose<input id="pick" type="file" multiple hidden></div>
+<div id="out"></div>
+
+<script>
+"use strict";
+// Defaults: the signatures look at most 256 KiB from the start and about 128 KiB from the end; the tail also has to
+// hold the directory of containers (ZIP central directory, about 70 bytes per entry). Files up to HEAD + TAIL are
+// sent completely.
+const HEAD = 256 * 1024, TAIL = 256 * 1024;
+const API = "";                       // same server; set e.g. "http://127.0.0.1:8000" if the page is hosted elsewhere
+document.getElementById("lim").textContent = ((HEAD + TAIL) / 1024) + " KiB";
+
+const out = document.getElementById("out"), drop = document.getElementById("drop"), pick = document.getElementById("pick");
+drop.onclick = () => pick.click();
+pick.onchange = () => handle(pick.files);
+drop.ondragover = e => { e.preventDefault(); drop.classList.add("over"); };
+drop.ondragleave = () => drop.classList.remove("over");
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove("over"); handle(e.dataTransfer.files); };
+
+function el(tag, text, cls) { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; }
+function size(n) { return n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(1) + " KiB" : n < 1073741824 ? (n / 1048576).toFixed(1) + " MiB" : (n / 1073741824).toFixed(2) + " GiB"; }
+
+async function identify(file) {
+  const form = new FormData();
+  form.append("filename", file.name);
+  if (file.size <= HEAD + TAIL) {
+    form.append("file", file, file.name);                       // small file: complete
+  } else {
+    form.append("head", file.slice(0, HEAD), "head");           // File.slice reads nothing until it is sent
+    form.append("tail", file.slice(file.size - TAIL), "tail");
+    form.append("filesize", String(file.size));
+  }
+  const r = await fetch(API + "/identify", { method: "POST", body: form });
+  if (!r.ok) throw new Error(r.status + " " + (await r.text()));
+  return r.json();
+}
+
+async function handle(files) {
+  for (const file of files) {
+    const card = el("div", undefined, "card");
+    card.append(el("h2", file.name + " (" + size(file.size) + ")"));
+    out.prepend(card);
+    try {
+      const j = await identify(file);
+      const ids = j.identifiers || [];
+      card.append(el("div", j.format_name || "unknown format", "mime"));
+      card.append(el("div", ids.length ? ids[0].value : "", "note"));
+      const line = el("div");
+      if (j.category) line.append(el("span", j.category, "tag"));
+      for (const i of ids.slice(1)) {
+        if (i.uri) { const a = el("a", i.value, "tag"); a.href = i.uri; a.target = "_blank"; a.rel = "noopener"; line.append(a); }
+        else line.append(el("span", i.value, "tag"));
+      }
+      card.append(line);
+      if (file.size > HEAD + TAIL) card.append(el("div", "Identified from the first " + size(HEAD) + " and the last " + size(TAIL) + " of the file.", "note"));
+      if (j.details && j.details.length) {
+        const d = el("details"); d.append(el("summary", "All matches (" + j.details.length + ")"));
+        const t = el("table"), h = el("tr");
+        for (const c of ["name", "puid", "mime", "method", "score"]) h.append(el("th", c));
+        t.append(h);
+        for (const m of j.details) {
+          const tr = el("tr");
+          for (const c of ["name", "puid", "mime", "method", "score"]) tr.append(el("td", m[c] === undefined || m[c] === null ? "" : String(m[c])));
+          t.append(tr);
+        }
+        d.append(t); card.append(d);
+      }
+    } catch (e) {
+      card.append(el("div", String(e.message || e), "err"));
+    }
+  }
+}
+</script>
+</body>
+</html>
