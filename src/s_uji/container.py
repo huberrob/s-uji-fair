@@ -4,6 +4,7 @@ from __future__ import annotations
 import gzip
 import io
 import os
+import struct
 import tarfile
 import zipfile
 import zlib
@@ -166,26 +167,92 @@ class ContainerHelper:
                             continue
                     packed[zf] = {"path": zf, "name": zf.split("/")[-1], "bytes": content, "puid": None}
         except Exception:
-            pass
+            # no readable central directory (download cut off before the end): read the local headers
+            for zf, content in self.zip_local_entries(source, lambda name: name in need):
+                if zf not in packed:
+                    packed[zf] = {"path": zf, "name": zf.split("/")[-1], "bytes": content, "puid": None}
+            if packed:
+                self.issues.append("ZIP directory missing (truncated file?), entries read from the local headers")
         return packed
 
     CHILD_READ_CAP = 1024 * 1024          # generic ZIP: at most this much of each entry is read to identify it
 
     def zip_children(self, source, skip=()):
         """Generic ZIP (no container signature matched): yields (name, head bytes) of every file entry not in
-        `skip`, reading at most CHILD_READ_CAP bytes of each."""
+        `skip`, reading at most CHILD_READ_CAP bytes of each. Without a readable central directory (a download cut
+        off before the end) the entries are read from their local headers, as far as the data goes (like Tika's
+        streaming ZIP parser)."""
         try:
-            with zipfile.ZipFile(source) as zipf:
-                for info in zipf.infolist():
-                    if info.is_dir() or info.filename in skip:
-                        continue
-                    try:
-                        with zipf.open(info) as ucf:
-                            yield info.filename.split("/")[-1], ucf.read(self.CHILD_READ_CAP)
-                    except Exception:
-                        continue
+            zipf = zipfile.ZipFile(source)
         except Exception:
+            for name, content in self.zip_local_entries(source, lambda name: True):
+                if not name.endswith("/") and name not in skip:
+                    yield name.split("/")[-1], content
             return
+        with zipf:
+            for info in zipf.infolist():
+                if info.is_dir() or info.filename in skip:
+                    continue
+                try:
+                    with zipf.open(info) as ucf:
+                        yield info.filename.split("/")[-1], ucf.read(self.CHILD_READ_CAP)
+                except Exception:
+                    continue
+
+    ZIP_LOCAL_HEADER = b"PK\x03\x04"
+    ZIP_MAX_LOCAL_ENTRIES = 1000
+
+    @staticmethod
+    def _all_bytes(source):
+        """The (known) bytes of a source: path, bytes or file-like (a SparseFile: its head)."""
+        if isinstance(source, (bytes, bytearray)):
+            return bytes(source)
+        if isinstance(source, (str, os.PathLike)):
+            with open(source, "rb") as fh:
+                return fh.read()
+        if isinstance(source, SparseFile):
+            return source.head
+        source.seek(0)
+        return source.read()
+
+    def zip_local_entries(self, source, want_content):
+        """Sequential reading of a ZIP through its local file headers, for ZIPs without a readable central
+        directory (truncated). Yields (path, bytes): at most CHILD_READ_CAP decompressed bytes of each entry for
+        which want_content(path) is true (stored and deflated entries), else b"". An entry cut off by the end of
+        the data yields what could be decompressed."""
+        try:
+            data = self._all_bytes(source)
+        except (OSError, ValueError):
+            return
+        pos, count = 0, 0
+        while count < self.ZIP_MAX_LOCAL_ENTRIES:
+            pos = data.find(self.ZIP_LOCAL_HEADER, pos)
+            if pos < 0 or pos + 30 > len(data):
+                return
+            _, _, flags, method, _, _, _, comp_size, _, name_len, extra_len = struct.unpack(
+                "<4sHHHHHIIIHH", data[pos:pos + 30])
+            start = pos + 30 + name_len + extra_len
+            if start > len(data):
+                return
+            name = data[pos + 30:pos + 30 + name_len].decode("utf-8" if flags & 0x800 else "cp437", "replace")
+            sized = not flags & 0x08 and comp_size                 # bit 3: sizes follow in a data descriptor
+            chunk = data[start:start + comp_size] if sized else data[start:]
+            content, consumed = b"", None
+            if want_content(name) and not name.endswith("/"):
+                try:
+                    if method == 0:
+                        content = chunk[:self.CHILD_READ_CAP]
+                    elif method == 8:
+                        dec = zlib.decompressobj(-zlib.MAX_WBITS)
+                        content = dec.decompress(chunk, self.CHILD_READ_CAP)
+                        if not sized and dec.eof:
+                            consumed = len(chunk) - len(dec.unused_data)
+                except zlib.error:
+                    content = b""
+            count += 1
+            yield name, content
+            # next header: after the entry if its size is known, else search on
+            pos = start + comp_size if sized else start + (consumed or 1)
 
     CHILD_MAX_ENTRIES = 200                                      # TAR / TAR.GZ: members identified at most
 
