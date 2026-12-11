@@ -33,8 +33,13 @@ def code_stamp():
 
 
 class FileMatcher:
+    # DROID PUIDs and the Tika types of the same container formats: the DROID ZIP signature needs the directory at
+    # the end of the file, so for a truncated ZIP (download limit, head only) only Tika's application/zip matches
     CONTAINER_PUIDS = {"x-fmt/263": "zip", "x-fmt/266": "gzip", "x-fmt/265": "tar", "fmt/111": "ole2",
-                       "fmt/189": "zip"}
+                       "fmt/189": "zip",
+                       "application/zip": "zip", "application/gzip": "gzip", "application/x-gzip": "gzip",
+                       "application/x-tar": "tar", "application/x-gtar": "tar", "application/x-ustar": "tar",
+                       "application/x-tika-msoffice": "ole2"}
     APPLY_DROID_PRIORITY = True       # False: only the score decides (ignore HasPriorityOverFileFormatID)
     SUPERSEDE_PARENTS = frozenset({"application/pdf", "image/jp2"})        # GeoPDF / Illustrator supersede the plain PDF match
     READ_CAP = 256 * 1024             # identify_file: at most this much of the head / tail is read
