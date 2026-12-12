@@ -313,9 +313,18 @@ class FileMatcher:
             src = source
             kids = self.container_helper.zip_children(src, skip=self.container_index) if ctype == "zip" \
                 else self.container_helper.stream_children(src, ctype)
-            for name, cdata in kids:
-                child = self._match_list(cdata, name, None, target="file")
+            for name, cdata, *entry_size in kids:
+                if cdata is None:                                 # not read (unknown part of the file): by extension
+                    child = self._extension_matches(name, Path(name).name) or [
+                        {"file": Path(name).name, "name": "UNKNOWN", "puid": None, "mime": "application/octet-stream",
+                         "category": None, "score": 0, "sigid": None, "source": None, "method": "none"}]
+                    for c in child:
+                        c["note"] = "not read (only the beginning and the end of the file are known)"
+                else:
+                    child = self._match_list(cdata, name, None, target="file")
                 if child:
+                    if entry_size and entry_size[0] is not None:
+                        child[0]["entry_size"] = entry_size[0]     # uncompressed size given by the container
                     content.append(child[0])
         return matches, content
 
@@ -875,6 +884,14 @@ class FileMatcher:
                     # (DOCX = OOXML = ZIP): its parts are not files of their own
                     if cc and not self._has_specific_subformat(matches, main):
                         main["contains"] = cc
+                        # a signature found inside a stored (uncompressed) member, e.g. %PDF- of a PDF in a ZIP or
+                        # TAR, identifies that member, not the file: such matches give way to the container
+                        members = {c.get("puid") for c in cc} | {(c.get("mime") or "").split(";")[0] for c in cc}
+                        members.discard(None)
+                        members.discard("")
+                        matches = [m for m in matches
+                                   if m is main or not (m["puid"] in members
+                                                        or (m.get("mime") or "").split(";")[0] in members)]
                     # a container match is more specific than the generic container format (ZIP, OLE2): put it first
                     matches = sorted(cm, key=self._rank) + matches
             seen, unique = set(), []                             # only the best match per format

@@ -178,7 +178,7 @@ class ContainerHelper:
     CHILD_READ_CAP = 1024 * 1024          # generic ZIP: at most this much of each entry is read to identify it
 
     def zip_children(self, source, skip=()):
-        """Generic ZIP (no container signature matched): yields (name, head bytes) of every file entry not in
+        """Generic ZIP (no container signature matched): yields (name, head bytes[, size]) of every file entry not in
         `skip`, reading at most CHILD_READ_CAP bytes of each. Without a readable central directory (a download cut
         off before the end) the entries are read from their local headers, as far as the data goes (like Tika's
         streaming ZIP parser)."""
@@ -195,9 +195,14 @@ class ContainerHelper:
                     continue
                 try:
                     with zipf.open(info) as ucf:
-                        yield info.filename.split("/")[-1], ucf.read(self.CHILD_READ_CAP)
+                        content = ucf.read(self.CHILD_READ_CAP)
+                except OSError:
+                    # the entry lies in the unknown part of a head + tail file (SparseFile): listed by its name
+                    # only (None: not read), identified by its extension
+                    content = None
                 except Exception:
                     continue
+                yield info.filename.split("/")[-1], content, info.file_size   # size from the directory
 
     ZIP_LOCAL_HEADER = b"PK\x03\x04"
     ZIP_MAX_LOCAL_ENTRIES = 1000
@@ -257,7 +262,7 @@ class ContainerHelper:
     CHILD_MAX_ENTRIES = 200                                      # TAR / TAR.GZ: members identified at most
 
     def stream_children(self, source, ctype):
-        """Generic GZIP / TAR (no container signature matched): yields (name, head bytes). TAR, TAR.GZ/BZ2/XZ: every
+        """Generic GZIP / TAR (no container signature matched): yields (name, head bytes[, size]). TAR, TAR.GZ/BZ2/XZ: every
         file member; single-stream GZIP: the decompressed stream (name from the gzip header or without ".gz").
         Reads at most CHILD_READ_CAP bytes of each."""
         opener = io.BytesIO(source) if isinstance(source, (bytes, bytearray)) else source
@@ -277,7 +282,7 @@ class ContainerHelper:
                         if n > self.CHILD_MAX_ENTRIES:
                             break
                         try:
-                            yield ti.name.split("/")[-1], tf.extractfile(ti).read(self.CHILD_READ_CAP)
+                            yield ti.name.split("/")[-1], tf.extractfile(ti).read(self.CHILD_READ_CAP), ti.size
                         except Exception:
                             continue
                     if n:
