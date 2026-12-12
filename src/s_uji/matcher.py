@@ -637,6 +637,23 @@ class FileMatcher:
             got = cache[puid] = frozenset(e.lower() for e in (self.formats.get(puid, {}).get("extensions") or ()))
         return got
 
+    def _has_specific_subformat(self, matches, container):
+        """Another match descends (via "parents", transitively) from the container format, e.g. a DOCX or the Tika
+        type application/x-tika-ooxml (parent application/zip) next to the ZIP match."""
+        ancestors = {container["puid"], (container.get("mime") or "").split(";")[0]} - {"", None}
+        for m in matches:
+            if m is container:
+                continue
+            seen, todo = set(), list(self.formats.get(m["puid"], {}).get("parents") or ())
+            while todo:
+                parent = todo.pop()
+                if parent in ancestors:
+                    return True
+                if parent not in seen:
+                    seen.add(parent)
+                    todo.extend(self.formats.get(parent, {}).get("parents") or ())
+        return False
+
     def _drop_superseded_parents(self, matches):
         """A format that names a parent (<sub-class-of>, a MIME type or a PUID) and was found by its own signature or
         root element supersedes the parent: RDF/XML next to SBOL, mzML next to imzML. Generic types do not supersede."""
@@ -854,7 +871,9 @@ class FileMatcher:
                 main = next((m for m in matches if m["puid"] in self.CONTAINER_PUIDS), None)
                 if main:
                     cm, cc = self._handle_container(main["puid"], data, result_name, path, partial)
-                    if cc:
+                    # the files of a generic container, unless another match is a format built on the container
+                    # (DOCX = OOXML = ZIP): its parts are not files of their own
+                    if cc and not self._has_specific_subformat(matches, main):
                         main["contains"] = cc
                     # a container match is more specific than the generic container format (ZIP, OLE2): put it first
                     matches = sorted(cm, key=self._rank) + matches
