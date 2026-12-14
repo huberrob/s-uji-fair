@@ -120,6 +120,53 @@ The file name is only used for extension rules and may be left out. Larger uploa
 (comma separated, default `http://localhost:3000,https://localhost:3000`; `*` = any). The matcher is not thread-safe, so
 identifications run one after the other.
 
+## Content extraction
+
+`s_uji.extract` reads the variable (column, channel, parameter) names and the text of a data file. The extractor is
+chosen by the format s-uji identified (MIME type or PUID of the record), never by the extension, so `.las` (Log ASCII
+or lidar), `.bed`, `.cdf` and other shared extensions go to the right parser. Without a matching extractor a file that is
+text by its content (UTF-8 / UTF-16 with BOM / Windows-1252, no NUL bytes) gives its text; anything else gives `None`.
+
+```python
+fm = FileMatcher.cached()
+rec = fm.identify(data, "file.na", size=size, head_len=head_len, extract=True)   # also identify_file(path, extract=True)
+rec["content"]   # {"variables": [{"name", "long_name", "standard_name", "unit"}], "text", "method", "complete",
+                 #  "warnings", "metadata", "metadata_raw"}
+
+from s_uji.extract import extract_content
+report = extract_content(rec, data, size=size, head_len=head_len)   # DataContentReport (or None)
+report.variable_names()
+```
+
+`text` is the whitespace-normalised text of head and tail for text formats, the joined names, long names and units
+otherwise. `complete` is False if only head and tail were available and the variables may be incomplete (header formats
+stay complete). REST API: `POST /identify?extract=true`. Formats so far (no extra dependencies): any text, CSV/TSV and
+tab tables with a header row (PANGAEA, SDRF, VEP, AIRR, ISA-Tab), NASA Ames, BADC-CSV, SeaDataNet ODV and MEDATLAS,
+Log ASCII (LAS 1.2-3.0), AGS 3/4, mzTab, GCT, mwTab, ATF, Igor text, SYLK, DIF, NDJSON, RINEX/CRINEX, SINEX
+(also Bias and Troposphere), IONEX, SP3, ANTEX, GSE2, CREX.
+
+`metadata` holds descriptive metadata stated in the file, with the keys of F-UJI where it has one (`title`, `creator`,
+`contributor`, `publisher`, `publication_date`, `created_date`, `modified_date`, `summary`, `keywords`, `license`,
+`object_identifier`, `coverage_spatial`, `coverage_temporal`) and our own otherwise (`creator_affiliation`, `project`,
+`source`, `software`, `contact`); `creator`, `contributor`, `keywords` and `coverage_spatial` are lists, dates are ISO 8601
+where the notation is known. Dates of creation or revision are never reported as `publication_date` (only a citation in
+the file gives one, e.g. PANGAEA). `metadata_raw` has the same information with the format's own keys (provenance).
+Sources so far: PANGAEA text export (citation, licence, project, coverage), BADC-CSV, NASA Ames, LAS (~Well), AGS
+(PROJ, TRAN), mzTab (MTD), mwTab, ATF, DIF, RINEX, IONEX, ANTEX, SINEX, SP3.
+
+An extractor is a function registered for MIME types and PUIDs; it returns a `DataContentReport` or `None`
+(not its format after all, the next candidate is tried):
+
+```python
+from s_uji.extract import DataContentReport, DataVariable, extractor
+
+@extractor("my-format", mimes=("application/x-my-format",), puids=("fmt/9999",), requires=("h5py",))
+def my_format(sample):            # sample: FileSample with head, tail, size, is_complete, head_text(), ...
+    return DataContentReport(variables=[DataVariable("temp", unit="K")])
+```
+
+`requires` names optional modules; if one is missing the extractor is skipped with a warning.
+
 ## Browser version (no upload)
 
 `docs/` holds a page that runs s-uji completely in the browser with [Pyodide](https://pyodide.org) (Python as WebAssembly):

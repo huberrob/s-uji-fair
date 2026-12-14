@@ -78,9 +78,12 @@ def create_app(matcher: Optional[FileMatcher] = None, max_bytes: int = MAX_BYTES
                 state["fm"] = FileMatcher.cached()
             return state["fm"]
 
-    def identify_locked(data: bytes, filename: Optional[str], size: Optional[int] = None, head_len: Optional[int] = None):
+    def identify_locked(data: bytes, filename: Optional[str], size: Optional[int] = None, head_len: Optional[int] = None,
+                        extract: bool = False):
         fm = get_matcher()
         kw = {} if size is None else {"size": size}
+        if extract:
+            kw["extract"] = True
         if head_len is not None:
             kw["head_len"] = head_len
         with lock:
@@ -97,7 +100,8 @@ def create_app(matcher: Optional[FileMatcher] = None, max_bytes: int = MAX_BYTES
 
     @app.post("/identify")
     async def identify(request: Request, filename: Optional[str] = Query(
-            None, description="file name (raw body only; for multipart the name of the uploaded file is used)")):
+            None, description="file name (raw body only; for multipart the name of the uploaded file is used)"),
+            extract: bool = Query(False, description="also return the variables and text of the file (\"content\")")):
         """Identify by value. Two ways to send the file:
 
         * multipart/form-data with the part `file` (file name and bytes of the upload; optional form field
@@ -109,7 +113,9 @@ def create_app(matcher: Optional[FileMatcher] = None, max_bytes: int = MAX_BYTES
           (ZIP, OLE2) are read through their directory at the end; entries in the missing middle cannot be read.
 
         Returns {"filename", "filesize", "category", "identifiers": [...], "details": [...]};
-        identifiers[0] is the preferred MIME type. The name is used for extension rules only; it may be empty."""
+        identifiers[0] is the preferred MIME type. With `?extract=true` also "content": {"variables", "text",
+        "method", "complete", "warnings", "metadata", "metadata_raw"} (s_uji.extract; null if the file is neither a
+        supported format nor text). The name is used for extension rules only; it may be empty."""
         ctype = request.headers.get("content-type", "").lower()
         declared = request.headers.get("content-length")
         if declared and declared.isdigit() and int(declared) > max_bytes + 4096:
@@ -130,7 +136,8 @@ def create_app(matcher: Optional[FileMatcher] = None, max_bytes: int = MAX_BYTES
                     raise HTTPException(422, '"filesize" is smaller than head + tail')
                 if len(data) > max_bytes:
                     raise HTTPException(413, f"head + tail larger than {max_bytes} bytes")
-                return await run_in_threadpool(identify_locked, data, form.get("filename") or filename, total, head_len)
+                return await run_in_threadpool(identify_locked, data, form.get("filename") or filename, total, head_len,
+                                                  extract)
             part = form.get("file")
             if part is None or not hasattr(part, "read"):
                 raise HTTPException(422, 'multipart request needs a file part named "file" (or "head" + "tail" + "filesize")')
@@ -141,7 +148,7 @@ def create_app(matcher: Optional[FileMatcher] = None, max_bytes: int = MAX_BYTES
             name = filename
         if len(data) > max_bytes:
             raise HTTPException(413, f"file larger than {max_bytes} bytes")
-        return await run_in_threadpool(identify_locked, data, name)
+        return await run_in_threadpool(identify_locked, data, name, None, None, extract)
 
     return app
 

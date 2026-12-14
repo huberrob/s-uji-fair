@@ -503,15 +503,36 @@ class FileMatcher:
                 "category": (matches[0].get("category") or [None])[0] if matches else None,
                 "identifiers": cls.identifiers_of(matches[0] if matches else None), "details": details}
 
-    def identify(self, data, filename=None, **kw):
+    def identify(self, data, filename=None, extract=False, **kw):
         """Identify `data` (bytes): result record {"filename", "filesize", "format_name", "category", "identifiers", "details"}.
         size=N and head_len=H: `data` is the first H bytes of a file of N bytes joined with its last bytes (an upload
-        cut to head + tail); containers (ZIP, OLE2) are then read through their directory at the end."""
-        return self.record(self._match_list(data, filename, **kw), filename, kw.get("size", len(data)))
+        cut to head + tail); containers (ZIP, OLE2) are then read through their directory at the end.
+        extract=True: also "content", the variables and text of the file (s_uji.extract), or None."""
+        rec = self.record(self._match_list(data, filename, **kw), filename, kw.get("size", len(data)))
+        if extract:
+            self._add_content(rec, data, filename, kw.get("size"), kw.get("head_len"))
+        return rec
 
-    def identify_file(self, path, **kw):
-        """Identify a file (head and tail are read, see read_file()): result record."""
-        return self.record(self._list_file(path, **kw), path, None)
+    def identify_file(self, path, extract=False, **kw):
+        """Identify a file (head and tail are read, see read_file()): result record.
+        extract=True: also "content" (s_uji.extract), from the first EXTRACT_HEAD and last EXTRACT_TAIL bytes."""
+        rec = self.record(self._list_file(path, **kw), path, None)
+        if extract:
+            data, size = self.read_file_sized(path, self.EXTRACT_HEAD, self.EXTRACT_TAIL)
+            head_len = self.EXTRACT_HEAD if size > len(data) else None
+            self._add_content(rec, data, path, size, head_len)
+        return rec
+
+    # bytes read by identify_file(extract=True): F-UJI's default content size and a tail as large as for containers
+    EXTRACT_HEAD = 5_000_000
+    EXTRACT_TAIL = 256 * 1024
+
+    @staticmethod
+    def _add_content(rec, data, filename, size, head_len):
+        from .extract import extract_content  # imported late: the matcher does not need it
+
+        report = extract_content(rec, data, size=size, head_len=head_len, filename=filename)
+        rec["content"] = report.as_dict() if report is not None else None
 
     def identify_files(self, paths, **kw):
         """Identify many files: generator (path, record), in the order of `paths`. Head and tail are prefetched in threads.
