@@ -1,26 +1,32 @@
 # s-uji
 
-File type identification for FAIR assessment (F-UJI): DROID (PRONOM) and Tika-style signatures in one matcher.
+File type identification and content extraction for FAIR assessment (F-UJI): DROID (PRONOM) and Tika-style signatures in
+one matcher (`s_uji.identify`), variables, text and metadata of data files (`s_uji.extract`).
 Install: `pip install s-uji-fair` (from a checkout: `pip install -e .`). Distribution `s-uji-fair`, import `s_uji`, commands `s-uji` and `s-uji-api`.
 
 ## Layout
 
+Since 2.0 the package has two sub packages, `s_uji.identify` and `s_uji.extract`. `from s_uji import FileMatcher` works as
+before; the old module paths (`s_uji.matcher`, `s_uji.container`, `s_uji.importers`, ...) are now
+`s_uji.identify.matcher`, `s_uji.identify.container`, `s_uji.identify.importers`, ...
+
 ```
 src/s_uji/        package (pip install -e .)
-  matcher.py             FileMatcher: stages, priority, fallbacks, public API, cache
-  index.py               AnchorIndex, TrieNode
-  sequence.py            SequenceMatcher
-  pattern.py             Pattern (DROID pattern language), Score (bits)
-  container.py           ContainerHelper (ZIP, OLE2, GZIP)
-  util.py                Util, Mime, Unsupported
+  identify/              file type identification
+    matcher.py             FileMatcher: stages, priority, fallbacks, public API, cache
+    index.py               AnchorIndex, TrieNode
+    sequence.py            SequenceMatcher
+    pattern.py             Pattern (DROID pattern language), Score (bits)
+    container.py           ContainerHelper (ZIP, OLE2, GZIP), SparseFile
+    importers/             base.py, droid.py, tika.py   (one file per signature format)
+    updater.py             SignatureUpdater: downloads missing DROID / Tika files
+  extract/               content extraction: variables, text, metadata (see "Content extraction")
+  util.py                Util, Mime, Unsupported (used by both)
   cli.py                 python -m s_uji [folder]
   api.py                 REST API (FastAPI): POST /identify, GET /health
   auth.py                HTTP Basic login of the API (users from config/user.txt)
   config/user.txt        default users file (demo / demo)
-  importers/             base.py, droid.py, tika.py   (one file per signature format)
-  updater.py             SignatureUpdater: downloads missing DROID / Tika files
   signatures/            data (shipped with the wheel), see "Signatures" below
-docs/                    browser version (Pyodide), see below
 tools/                   helper scripts
 tests/                   pytest -q   (samples, regex safety, extension rule, unit tests)
 benchmarks/              droid_benchmark.py, results/
@@ -141,9 +147,18 @@ report.variable_names()
 `text` is the whitespace-normalised text of head and tail for text formats, the joined names, long names and units
 otherwise. `complete` is False if only head and tail were available and the variables may be incomplete (header formats
 stay complete). REST API: `POST /identify?extract=true`. Formats so far (no extra dependencies): any text, CSV/TSV and
-tab tables with a header row (PANGAEA, SDRF, VEP, AIRR, ISA-Tab), NASA Ames, BADC-CSV, SeaDataNet ODV and MEDATLAS,
+tab tables with a header row (PANGAEA, SDRF, VEP, AIRR, ISA-Tab), NASA Ames (FFI 1001-4010), BADC-CSV, SeaDataNet ODV and MEDATLAS,
 Log ASCII (LAS 1.2-3.0), AGS 3/4, mzTab, GCT, mwTab, ATF, Igor text, SYLK, DIF, NDJSON, RINEX/CRINEX, SINEX
-(also Bias and Troposphere), IONEX, SP3, ANTEX, GSE2, CREX.
+(also Bias and Troposphere; parameter and bias types with long names), IONEX, SP3, ANTEX, GSE2, CREX; binary headers: NetCDF classic (CDF-1/2/5, also AMBER),
+FITS, dBASE, EDF/BDF, GDF, FCS, NumPy .npy/.npz, and the BrainVision header (.vhdr). Binary headers are parsed byte by
+byte: no data are decoded and nothing is unpickled; patient and specimen fields (EDF/BDF/GDF patient, FCS $SRC/$SMNO)
+are never read. Spreadsheets in XML: OpenDocument (ODS, OTS, flat FODS), OpenOffice.org Calc (SXC) and Gnumeric give
+the header row of each sheet (first non-empty row, if mostly text). Data packages: Frictionless Data Package
+(datapackage.json, also gzip-compressed or in a ZIP; schema fields, `rdfType` as `standard_name`), Darwin Core Archive
+(meta.xml terms: local name, term URI as `standard_name`; EML metadata) and Dataverse TAB-DDI (DDI Codebook
+variables and citation). SQLite and GeoPackage: the columns of the tables (opened read-only in memory, schema only, no
+views or triggers run; of a cut file the CREATE TABLE statements in the head). Compressed XML and JSON is read
+incrementally with size limits; ZIP packages also from head and tail of a large file.
 
 `metadata` holds descriptive metadata stated in the file, with the keys of F-UJI where it has one (`title`, `creator`,
 `contributor`, `publisher`, `publication_date`, `created_date`, `modified_date`, `summary`, `keywords`, `license`,
@@ -152,7 +167,18 @@ Log ASCII (LAS 1.2-3.0), AGS 3/4, mzTab, GCT, mwTab, ATF, Igor text, SYLK, DIF, 
 where the notation is known. Dates of creation or revision are never reported as `publication_date` (only a citation in
 the file gives one, e.g. PANGAEA). `metadata_raw` has the same information with the format's own keys (provenance).
 Sources so far: PANGAEA text export (citation, licence, project, coverage), BADC-CSV, NASA Ames, LAS (~Well), AGS
-(PROJ, TRAN), mzTab (MTD), mwTab, ATF, DIF, RINEX, IONEX, ANTEX, SINEX, SP3.
+(PROJ, TRAN), mzTab (MTD), mwTab, NASA Ames special comments (summary), ATF, DIF, RINEX, IONEX, ANTEX, SINEX, SP3, NetCDF global attributes (ACDD/CF),
+FITS primary header, EDF+ recording field, FCS keywords, ODF meta.xml / Gnumeric summary, Data Package descriptor,
+EML, DDI citation, GeoPackage gpkg_contents, MEDATLAS cruise header (chief scientist, institute, project,
+platform, period, region). For SeaDataNet ODV and MEDATLAS the P01 term of the `SDN_parameter_mapping` becomes the
+`standard_name` of a variable (e.g. `SDN:P01::TEMPPR01`); the mapping (P06 unit, L22 instrument) and the
+`sdn_reference` links are in `metadata_raw`.
+
+The binary sample files in `tests/samples/extract` are written by `tools/make_extract_samples.py` (needs netCDF4,
+astropy, pyedflib, flowio, numpy; s-uji itself does not). Real example files (SeaDataNet, NASA Ames, BADC-CSV,
+SINEX) are not kept in the repository: point `S_UJI_EXTRACT_SAMPLES` to a local folder with them (sub folders `sdn/`,
+`nasa_ames/`, `badc/`, `sinex/`), otherwise their tests are skipped; `python tests/external_samples.py` lists the
+expected files.
 
 An extractor is a function registered for MIME types and PUIDs; it returns a `DataContentReport` or `None`
 (not its format after all, the next candidate is tried):
@@ -166,22 +192,6 @@ def my_format(sample):            # sample: FileSample with head, tail, size, is
 ```
 
 `requires` names optional modules; if one is missing the extractor is skipped with a warning.
-
-## Browser version (no upload)
-
-`docs/` holds a page that runs s-uji completely in the browser with [Pyodide](https://pyodide.org) (Python as WebAssembly):
-files are read in memory on the user's computer and never sent anywhere; only the first and last 256 KiB of large files
-are looked at. Nothing is installed; the browser loads Pyodide once (about 10 MB, then cached) and builds the signature
-index (a few seconds).
-
-```
-python tools/build_browser.py            # builds the wheel into docs/wheel/ (repeat after every release)
-python -m http.server -d docs 8000       # http://localhost:8000/   (file:// does not work: web workers need http)
-```
-
-Publish with GitHub Pages: *Settings -> Pages -> Deploy from a branch -> `main` / `/docs`*. `docs/worker.js` loads Pyodide
-from a CDN (`PYODIDE` at the top); copy the Pyodide core files next to it and change that URL to work fully offline.
-The page can be checked in the browser's network tab: after loading, identifying files makes no requests.
 
 ## Signatures
 

@@ -5,7 +5,7 @@ import re
 from collections import Counter
 from ..index import AnchorIndex
 from ..pattern import Score
-from ..util import Mime, Util
+from ...util import Mime, Util
 
 
 class SignatureImporter:

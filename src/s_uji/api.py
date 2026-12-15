@@ -17,10 +17,10 @@ from typing import Optional
 
 if __package__ in (None, ""):                      # started as a script (IDE "run file"): add src/ to the path
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    from s_uji.matcher import FileMatcher
+    from s_uji.identify import FileMatcher
     from s_uji import auth as authlib
 else:
-    from .matcher import FileMatcher
+    from .identify import FileMatcher
     from . import auth as authlib
 
 try:

@@ -24,11 +24,11 @@ from .importers.tika import TikaImporter
 from .index import AnchorIndex
 from .sequence import SequenceMatcher
 from .updater import SignatureUpdater
-from .util import Mime, Util
+from ..util import Mime, Util
 
 def code_stamp():
-    """Size and modification time of all modules of the package: part of the cache key."""
-    folder = Path(__file__).parent
+    """Size and modification time of all modules of the package (s_uji and its sub packages): part of the cache key."""
+    folder = Path(__file__).parent.parent
     return tuple((p.name, p.stat().st_size, p.stat().st_mtime_ns) for p in sorted(folder.rglob("*.py")))
 
 
@@ -476,6 +476,8 @@ class FileMatcher:
         if not match:
             return []
         out, puid, raw = [], match.get("puid"), (match.get("mime") or "").strip()
+        if not raw and puid and "/" in puid and not cls._PRONOM_RE.match(puid) and not puid.startswith("custom/"):
+            raw = puid                                         # custom container mappings name a MIME type as Puid
         mime = raw.split(";")[0].strip()
         preferred = (cls.MIME_PREFERRED_BY_PUID.get(puid) or cls.MIME_PREFERRED.get(re.sub(r"\s+", "", raw))
                      or cls.MIME_PREFERRED.get(mime) or mime)
@@ -529,7 +531,7 @@ class FileMatcher:
 
     @staticmethod
     def _add_content(rec, data, filename, size, head_len):
-        from .extract import extract_content  # imported late: the matcher does not need it
+        from ..extract import extract_content  # imported late: the matcher does not need it
 
         report = extract_content(rec, data, size=size, head_len=head_len, filename=filename)
         rec["content"] = report.as_dict() if report is not None else None

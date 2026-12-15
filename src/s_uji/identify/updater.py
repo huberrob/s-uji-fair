@@ -14,7 +14,7 @@ import urllib.request
 import warnings
 import xml.etree.ElementTree as ET
 
-from .util import Util
+from ..util import Util
 
 
 class SignatureUpdater:

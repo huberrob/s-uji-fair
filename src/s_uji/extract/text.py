@@ -56,7 +56,7 @@ def _decode_utf8(data: bytes, cut_start: bool, cut_end: bool) -> str | None:
     if cut_start:  # skip continuation bytes of a character cut at the start
         while start < min(3, len(data)) and 0x80 <= data[start] <= 0xBF:
             start += 1
-    for end_cut in range(0, 4 if cut_end else 1):
+    for end_cut in range(4 if cut_end else 1):
         try:
             return data[start : len(data) - end_cut].decode("utf-8")
         except UnicodeDecodeError:

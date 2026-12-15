@@ -16,7 +16,15 @@ or in one step: ``fm.identify(data, name, extract=True)`` adds ``record["content
 
 from __future__ import annotations
 
-from . import tables, text, text_headers  # noqa: F401  (modules register their extractors on import)
+from . import (  # noqa: F401  (modules register their extractors on import)
+    binary_headers,
+    databases,
+    office,
+    packages,
+    tables,
+    text,
+    text_headers,
+)
 from .base import (
     FUJI_METADATA_KEYS,
     MAX_TEXT_CHARS,

@@ -25,17 +25,31 @@ def _numbers(line: str) -> int:
     return len(parts) if parts and all(is_number(p) for p in parts) else 0
 
 
+def _nasa_ames_comments(hdr: list, at: int, nlhead: int) -> tuple:
+    """(special comment lines, normal comment lines): NSCOML, NSCOML lines, NNCOML, NNCOML lines; ([], []) if the
+    counts do not add up to the header length."""
+    if at >= len(hdr) or not _is_int_line(hdr[at]):
+        return [], []
+    ns = int(hdr[at])
+    k = at + 1 + ns
+    if k >= len(hdr) or not _is_int_line(hdr[k]) or k + 1 + int(hdr[k]) != nlhead:
+        return [], []
+    nn = int(hdr[k])
+    return hdr[at + 1 : at + 1 + ns], hdr[k + 1 : k + 1 + nn]
+
+
 @extractor("nasa-ames", mimes=("text/x-nasa-ames",))
 def nasa_ames(sample):
-    """NASA Ames (all FFIs): independent variable names, primary variable names (NV, VSCAL, VMISS, VNAME) and
-    auxiliary variable names (NAUXV, ASCAL, AMISS, ANAME) from the header of NLHEAD lines."""
+    """NASA Ames (FFI 1001, 1010, 1020, 2010, 2110, 2160, 3010, 4010): independent variable names, primary variable
+    names (NV, VSCAL, VMISS, VNAME) and auxiliary variable names (NAUXV, ASCAL, AMISS, ANAME; 2160 also NAUXC, LENA)
+    from the header of NLHEAD lines. Metadata: ONAME, ORG, SNAME, MNAME, DATE, RDATE, special comments (summary)."""
     lines = sample.head_lines()
     if not lines:
         return None
     first = lines[0].split()
     if len(first) < 2 or not first[0].isdigit() or not first[1].isdigit():
         return None
-    nlhead = int(first[0])
+    nlhead, ffi = int(first[0]), int(first[1])
     hdr = lines[:nlhead]
     nv_at = None
     for i in range(7, len(hdr) - 2):  # NV, then NV scale factors, then NV missing values
@@ -49,12 +63,18 @@ def nasa_ames(sample):
     n = int(hdr[nv_at])
     xnames = [ln for ln in hdr[7:nv_at] if ln.strip() and not _numbers(ln)]
     vnames = hdr[nv_at + 3 : nv_at + 3 + n]
-    j = nv_at + 3 + n
-    anames = []
-    if j + 2 < len(hdr) and _is_int_line(hdr[j]):
+    j = nv_at + 3 + n  # NAUXV (all FFIs but 1001), then the comment blocks
+    anames, comments_at = [], j
+    if ffi != 1001 and j < len(hdr) and _is_int_line(hdr[j]):
         m = int(hdr[j])
-        if m >= 1 and _numbers(hdr[j + 1]) == m and _numbers(hdr[j + 2]) == m:
-            anames = hdr[j + 3 : j + 3 + m]
+        comments_at = j + 1
+        if m >= 1 and ffi == 2160 and j + 1 < len(hdr) and _is_int_line(hdr[j + 1]):
+            # 2160: NAUXC, ASCAL and AMISS of the numeric ones, LENA, AMISS of the character ones (1 line each)
+            nauxc = int(hdr[j + 1])
+            k = j + 2 + (2 if m > nauxc else 0) + (1 + nauxc if nauxc else 0)
+            anames, comments_at = hdr[k : k + m], k + m
+        elif m >= 1 and j + 2 < len(hdr) and _numbers(hdr[j + 1]) == m and _numbers(hdr[j + 2]) == m:
+            anames, comments_at = hdr[j + 3 : j + 3 + m], j + 3 + m
     variables = variables_from_labels(xnames + vnames + anames, parentheses=True)
     raw = dict(zip(("ONAME", "ORG", "SNAME", "MNAME"), (ln.strip() for ln in hdr[1:5])))
     meta = {
@@ -68,6 +88,12 @@ def nasa_ames(sample):
         raw["DATE"], raw["RDATE"] = " ".join(dates[:3]), " ".join(dates[3:])
         meta["coverage_temporal"] = iso_date(*dates[:3])
         meta["modified_date"] = iso_date(*dates[3:])
+    scom, ncom = _nasa_ames_comments(hdr, comments_at, nlhead)
+    if scom:
+        raw["SCOM"] = "\n".join(scom)
+        meta["summary"] = " ".join(ln.strip() for ln in scom)
+    if ncom:
+        raw["NCOM"] = "\n".join(ncom)
     return text_report(sample, variables, complete=len(hdr) == nlhead, metadata=meta, metadata_raw=raw)
 
 
@@ -119,38 +145,121 @@ def _badc_metadata(glob: dict) -> dict:
     def first(label):
         return next((v[0] for v in glob.get(label, []) if v), None)
 
+    valid = next((v for v in glob.get("date_valid", []) if v), None)  # start[,end]
+
     meta = {
         "title": first("title"),
         "creator": [v[0] for v in glob.get("creator", []) if v],
         "creator_affiliation": "; ".join(dict.fromkeys(v[1] for v in glob.get("creator", []) if len(v) > 1)),
         "contributor": [v[0] for v in glob.get("contributor", []) if v],
         "modified_date": parse_date(first("last_revised_date")),
-        "coverage_temporal": "/".join(glob["date_valid"][0][:2]) if glob.get("date_valid", [[]])[0] else None,
+        "coverage_temporal": "/".join(parse_date(d) for d in valid[:2]) if valid else None,
         "source": first("source"),
         "project": first("activity"),
-        "coverage_spatial": [v[0] for k in ("observation_station", "location") for v in glob.get(k, []) if v],
+        # observation_station: one name per row; location: a name or "lat,lon" split over the cells of the row
+        "coverage_spatial": [v[0] for v in glob.get("observation_station", []) if v]
+        + [", ".join(v) for v in glob.get("location", []) if v],
     }
     return meta
 
 
+# SeaDataNet: parameter mapping and references, written alike in ODV ('//' prefix) and MEDATLAS ('*' prefix)
+_SDN_MAPPING = re.compile(r"<subject>SDN:LOCAL:(.*?)</subject>\s*<object>(.*?)</object>(.*)$")
+_SDN_TAG = re.compile(r"<(\w+)>(.*?)</\1>")
+_SDN_REFERENCE = re.compile(r'<sdn_reference\s[^>]*?xlink:href="([^"]*)"[^>]*?xlink:role="([^"]*)"')
+
+
+def sdn_header(lines: list) -> tuple:
+    """(mapping, raw) of the SeaDataNet header lines: mapping {local name: {"object": "SDN:P01::...", "units": ...,
+    "instrument": ...}} from SDN_parameter_mapping, raw with the sdn_reference links by role, EDMO code(s) and
+    LOCAL_CDI_ID(s) (several separated by line breaks)."""
+    mapping, refs, raw = {}, {}, {}
+    for ln in lines:
+        m = _SDN_MAPPING.search(ln)
+        if m:
+            entry = {"object": m.group(2).strip()}
+            entry.update((k, v.strip()) for k, v in _SDN_TAG.findall(m.group(3)))
+            mapping.setdefault(m.group(1).strip(), entry)
+            continue
+        m = _SDN_REFERENCE.search(ln)
+        if m:
+            refs.setdefault(m.group(2), []).append(m.group(1))
+            continue
+        for key in ("EDMO_CODE", "LOCAL_CDI_ID"):
+            if ln.startswith("*" + key + "="):
+                value = ln.split("=", 1)[1].strip()
+                if value and value not in raw.get(key, "").split("\n"):
+                    raw[key] = (raw[key] + "\n" if key in raw else "") + value
+    for role, hrefs in refs.items():
+        raw["sdn_reference " + role] = "\n".join(dict.fromkeys(hrefs))
+    for local, entry in mapping.items():
+        raw["SDN_parameter_mapping " + local] = " ".join(f"{k}={v}" for k, v in entry.items())
+    return mapping, raw
+
+
+def _sdn_standard_names(variables: list, mapping: dict) -> None:
+    """standard_name = P01 term of the SDN_parameter_mapping (e.g. 'SDN:P01::TEMPPR01')."""
+    for v in variables:
+        entry = mapping.get(v.name)
+        if entry and entry.get("object"):
+            v.standard_name = entry["object"]
+
+
 @extractor("odv", mimes=("text/x-seadatanet-odv",))
 def odv(sample):
-    """ODV spreadsheet (SeaDataNet ODV4): '//' comment lines, then the tab-separated column header 'name [unit]'."""
+    """ODV spreadsheet (SeaDataNet ODV4): '//' comment lines, then the tab-separated column header 'name [unit]'.
+    P01 terms of the SDN_parameter_mapping become standard_name; references and mapping go to metadata_raw."""
     lines = sample.head_lines()
     if not lines:
         return None
-    header = next((ln for ln in lines if ln.strip() and not ln.startswith("//")), None)
-    if header is None:
+    at = next((i for i, ln in enumerate(lines) if ln.strip() and not ln.startswith("//")), None)
+    if at is None:
         return None
-    return text_report(sample, variables_from_labels(header.split("\t")), complete=True)
+    variables = variables_from_labels(lines[at].split("\t"))
+    mapping, raw = sdn_header(lines[:at])
+    _sdn_standard_names(variables, mapping)
+    return text_report(sample, variables, complete=True, metadata_raw=raw)
 
 
 _MEDATLAS_PARAM = re.compile(r"^\*(\S{2,8})\s+(.*?)\s*(?:\(([^()]*)\))?\s*def\.=")
+_MEDATLAS_CRUISE = re.compile(r"^\*(\S+)\s+(.*?)\s{2,}(\S{4})\s+(.*?)\s*$")  # *id name  platform-code platform
+_MEDATLAS_PERIOD = re.compile(r"^(\d{2})/(\d{2})/(\d{4})-(\d{2})/(\d{2})/(\d{4})\s*(.*?)\s*$")
+
+
+def _medatlas_cruise_header(lines: list) -> dict:
+    """Raw values of the cruise header (the lines before the first station header '*<id> Data Type=')."""
+    raw = {}
+    for i, ln in enumerate(lines[:12]):
+        s = ln.rstrip()
+        if i > 0 and s.startswith("*"):
+            break  # first station
+        m = _MEDATLAS_CRUISE.match(s) if i == 0 else None
+        if m:
+            raw.update(cruise_id=m.group(1), cruise_name=m.group(2), platform_code=m.group(3), platform=m.group(4))
+            continue
+        m = _MEDATLAS_PERIOD.match(s)
+        if m:
+            raw["period"] = f"{m.group(3)}-{m.group(2)}-{m.group(1)}/{m.group(6)}-{m.group(5)}-{m.group(4)}"
+            if m.group(7):
+                raw["region"] = m.group(7)
+        elif "Project=" in s:
+            pi, _, project = s.partition("Project=")
+            raw["chief_scientist"], raw["project"] = pi.strip(), project.strip()
+        elif s.startswith("Regional Archiving="):
+            for key, value in re.findall(r"(Regional Archiving|Availability)=\s*(\S*)", s):
+                raw[key] = value
+        elif s.startswith("Data Type="):
+            raw["data_types"] = (raw["data_types"] + "\n" if "data_types" in raw else "") + s
+        elif re.match(r"^\S{2,4} \S", s) and "institute" not in raw:
+            raw["institute"] = s.split(None, 1)[1].strip()  # "35 IFREMER Toulon": code and name
+    return {k: v for k, v in raw.items() if v}
 
 
 @extractor("medatlas", mimes=("text/x-medatlas",))
 def medatlas(sample):
-    """SeaDataNet MEDATLAS: parameter lines '*CODE LONG NAME (unit) def.=...' after '*NB PARAMETERS='."""
+    """SeaDataNet MEDATLAS: parameter lines '*CODE LONG NAME (unit) def.=...' after '*NB PARAMETERS=', P01 terms of
+    the SDN_parameter_mapping as standard_name; metadata from the cruise header (chief scientist, institute, project,
+    platform, period, region)."""
     lines = sample.head_lines()
     if not lines:
         return None
@@ -160,7 +269,20 @@ def medatlas(sample):
         if m:
             unit = (m.group(3) or "").strip() or None
             variables.append(DataVariable(m.group(1), m.group(2).strip() or None, unit=unit))
-    return text_report(sample, variables) if variables else None
+    if not variables:
+        return None
+    mapping, raw = sdn_header(lines)
+    _sdn_standard_names(variables, mapping)
+    cruise = _medatlas_cruise_header(lines)
+    meta = {
+        "creator": [cruise.get("chief_scientist")],
+        "creator_affiliation": cruise.get("institute"),
+        "project": cruise.get("project"),
+        "source": cruise.get("platform"),
+        "coverage_temporal": cruise.get("period"),
+        "coverage_spatial": [cruise.get("region")],
+    }
+    return text_report(sample, variables, metadata=meta, metadata_raw={**cruise, **raw})
 
 
 # --- Well logs and geotechnics ---------------------------------------------------------------------------------------

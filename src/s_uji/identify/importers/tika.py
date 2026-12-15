@@ -14,7 +14,7 @@ try:
 except ImportError:                   # pragma: no cover
     _regex = None
 from .base import SignatureImporter
-from ..util import Unsupported, Util
+from ...util import Unsupported, Util
 
 
 class TikaDecoder:

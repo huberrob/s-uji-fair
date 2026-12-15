@@ -7,7 +7,7 @@ import re
 import xml.etree.ElementTree as ET
 from .base import SignatureImporter
 from ..pattern import Pattern, Score
-from ..util import Unsupported, Util
+from ...util import Unsupported, Util
 
 
 class DroidImporter(SignatureImporter):

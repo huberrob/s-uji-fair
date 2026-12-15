@@ -265,7 +265,9 @@ def iso_date(year, month=None, day=None, hour=None, minute=None, second=None) ->
 _DATE_COMPACT = re.compile(r"(\d{4})(\d{2})(\d{2})\s+(\d{2}):?(\d{2}):?(\d{2})")  # 20200101 000000 / 00:00:00
 _DATE_ISO = re.compile(r"(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?")
 _DATE_MON = re.compile(r"(\d{1,2})[- ]([A-Za-z]{3})[- ](\d{2,4})")  # 01-JAN-20, 13-DEC-1986
-_MONTHS = {m: i for i, m in enumerate("JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC".split(), 1)}
+_MONTHS = {
+    m: i for i, m in enumerate(("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"), 1)
+}
 
 
 def parse_date(text: str) -> str | None:
@@ -323,7 +325,7 @@ def _finish(report: DataContentReport, ex_name: str, sample: FileSample) -> Data
 def _run(ex: Extractor, sample: FileSample, warnings: list) -> DataContentReport | None:
     try:
         return ex.func(sample)
-    except Exception as e:  # a broken or unexpected file must not stop the assessment
+    except Exception as e:  # noqa: BLE001 - a broken or unexpected file must not stop the assessment
         warnings.append(f"{ex.name}: {type(e).__name__}: {e}")
         return None
 

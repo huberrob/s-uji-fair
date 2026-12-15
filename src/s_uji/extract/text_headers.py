@@ -116,16 +116,20 @@ def sinex(sample):
                 fields = _sinex_fields(ln)
                 if block == "TROP/SOLUTION":
                     skip = {"SITE", "EPOCH", "STDDEV", "STDEV"}
-                    variables.extend(DataVariable(n) for n, _, _ in fields if n and n not in skip)
+                    variables.extend(DataVariable(n, SINEX_TYPES.get(n)) for n, _, _ in fields if n and n not in skip)
             continue
         if fields is None or not ln.strip():
             continue
         cols = _sinex_cols(ln, fields)
         if block in ("SOLUTION/ESTIMATE", "SOLUTION/APRIORI") and cols.get("TYPE"):
-            variables.append(DataVariable(cols["TYPE"], unit=cols.get("UNIT") or None))
+            variables.append(
+                DataVariable(cols["TYPE"], SINEX_TYPES.get(cols["TYPE"]), unit=_sinex_unit(cols.get("UNIT")))
+            )
         elif block == "BIAS/SOLUTION" and cols.get("BIAS"):
             obs = "-".join(o for o in (cols.get("OBS1"), cols.get("OBS2")) if o)
-            variables.append(DataVariable(f"{cols['BIAS']} {obs}".strip(), unit=cols.get("UNIT") or None))
+            bias = cols["BIAS"]
+            long_name = f"{_BIAS_TYPES[bias]} {obs}" if bias in _BIAS_TYPES and obs else None
+            variables.append(DataVariable(f"{bias} {obs}".strip(), long_name, unit=_sinex_unit(cols.get("UNIT"))))
     if not variables and not raw:
         return None
     return text_report(sample, variables, metadata=meta, metadata_raw=raw)
@@ -139,16 +143,49 @@ def _sinex_epoch(value: str):
     if not m or m.group(2) == "000":
         return None
     year = int(iso_date(m.group(1)))
-    t = datetime.datetime(year, 1, 1) + datetime.timedelta(days=int(m.group(2)) - 1, seconds=int(m.group(3)))
+    start = datetime.datetime(year, 1, 1, tzinfo=datetime.timezone.utc)
+    t = start + datetime.timedelta(days=int(m.group(2)) - 1, seconds=int(m.group(3)))
     return t.strftime("%Y-%m-%dT%H:%M:%S")
 
 
-_SINEX_REF = {"DESCRIPTION": "summary", "SOFTWARE": "software", "CONTACT": "contact", "OUTPUT": None, "INPUT": None}
+# FILE/REFERENCE (SINEX 2.02): DESCRIPTION = organisation(s) gathering/altering the file, OUTPUT = description of
+# the file contents, CONTACT, SOFTWARE, HARDWARE, INPUT = brief description of the input
+_SINEX_REF = {"DESCRIPTION": "creator_affiliation", "OUTPUT": "summary", "SOFTWARE": "software", "CONTACT": "contact"}
+
+# Parameter types of SOLUTION/ESTIMATE (SINEX 2.02 and Troposphere SINEX) with a long name
+SINEX_TYPES = {
+    "STAX": "station X coordinate", "STAY": "station Y coordinate", "STAZ": "station Z coordinate",
+    "VELX": "station X velocity", "VELY": "station Y velocity", "VELZ": "station Z velocity",
+    "XGC": "geocenter X coordinate", "YGC": "geocenter Y coordinate", "ZGC": "geocenter Z coordinate",
+    "LOD": "length of day", "UT": "delta time UT1-UTC", "XPO": "X polar motion", "YPO": "Y polar motion",
+    "XPOR": "X polar motion rate", "YPOR": "Y polar motion rate", "NUT_LN": "nutation correction in longitude",
+    "NUT_OB": "nutation correction in obliquity", "NUT_X": "nutation correction X", "NUT_Y": "nutation correction Y",
+    "CN": "spherical harmonic cosine coefficient", "SN": "spherical harmonic sine coefficient",
+    "TROTOT": "total zenith path delay", "TROWET": "wet zenith path delay", "TRODRY": "dry zenith path delay",
+    "TGNTOT": "total north gradient", "TGETOT": "total east gradient",
+}  # fmt: skip
+
+
+_SINEX_META_BLOCKS = (
+    "FILE/REFERENCE",
+    "FILE/COMMENT",
+    "INPUT/ACKNOWLEDGMENTS",
+    "SOLUTION/STATISTICS",
+    "BIAS/DESCRIPTION",
+)
+_BIAS_TYPES = {"OSB": "observable-specific signal bias", "DSB": "differential signal bias"}
+
+
+def _sinex_unit(value):
+    """SINEX units; '-', '--', '----' are placeholders for 'none'."""
+    value = (value or "").strip()
+    return None if not value or set(value) == {"-"} else value
 
 
 def _sinex_metadata(lines: list) -> tuple:
     """First line '%=SNX 2.02 AGY YY:DOY:SSSSS DAT YY:DOY:SSSSS YY:DOY:SSSSS ...' (also %=BIA, %=TRO) and the
-    +FILE/REFERENCE block (DESCRIPTION, OUTPUT, CONTACT, SOFTWARE, HARDWARE, INPUT)."""
+    +FILE/REFERENCE block (DESCRIPTION, OUTPUT, CONTACT, SOFTWARE, HARDWARE, INPUT); +FILE/COMMENT,
+    +INPUT/ACKNOWLEDGMENTS, +SOLUTION/STATISTICS and +BIAS/DESCRIPTION go to metadata_raw."""
     meta, raw = {}, {}
     if lines and lines[0].startswith("%="):
         parts = lines[0].split()
@@ -159,16 +196,34 @@ def _sinex_metadata(lines: list) -> tuple:
         start, end = _sinex_epoch(raw.get("start", "")), _sinex_epoch(raw.get("end", ""))
         if start:
             meta["coverage_temporal"] = start + ("/" + end if end else "")
-    in_ref = False
+    block = None
     for ln in lines:
-        if ln.startswith("+FILE/REFERENCE"):
-            in_ref = True
-        elif ln.startswith("-FILE/REFERENCE"):
-            break
-        elif in_ref and ln.startswith(" "):
+        if ln.startswith("+"):
+            block = ln[1:].strip().upper()
+            if block not in _SINEX_META_BLOCKS:
+                if block.startswith(("SOLUTION/", "BIAS/SOLUTION", "TROP/SOLUTION")):
+                    break  # the large data blocks follow
+                block = None
+            continue
+        if ln.startswith("-"):
+            block = None
+            continue
+        if block is None or not ln.startswith(" "):
+            continue
+        if block == "FILE/REFERENCE":
             key, value = ln[1:19].strip(), ln[19:].strip()
             if key:
                 raw[key] = (raw[key] + "\n" if key in raw else "") + value
+        elif block in ("FILE/COMMENT", "INPUT/ACKNOWLEDGMENTS"):
+            raw[block] = (raw[block] + "\n" if block in raw else "") + ln[1:].rstrip()
+        elif block == "BIAS/DESCRIPTION":  # KEYWORD (columns 2-40) VALUE(S)
+            key, value = ln[1:40].strip(), ln[40:].strip()
+            if key:
+                raw[key] = (raw[key] + "\n" if key in raw else "") + value
+        elif block == "SOLUTION/STATISTICS":
+            key, value = ln[1:31].strip(), ln[31:].strip()
+            if key:
+                raw[key] = value
     for key, target in _SINEX_REF.items():
         if target and key in raw:
             meta[target] = raw[key].replace("\n", " ")
