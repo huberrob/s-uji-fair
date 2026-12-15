@@ -158,7 +158,13 @@ the header row of each sheet (first non-empty row, if mostly text). Data package
 (meta.xml terms: local name, term URI as `standard_name`; EML metadata) and Dataverse TAB-DDI (DDI Codebook
 variables and citation). SQLite and GeoPackage: the columns of the tables (opened read-only in memory, schema only, no
 views or triggers run; of a cut file the CREATE TABLE statements in the head). Compressed XML and JSON is read
-incrementally with size limits; ZIP packages also from head and tail of a large file.
+incrementally with size limits; ZIP packages also from head and tail of a large file. Excel: Office Open XML
+(xlsx, xlsm, xltx, xltm, xlam, Strict), Excel 97-2003 and 5.0/95 (BIFF8/BIFF5, own OLE2 reader, no olefile needed)
+and Excel 2003 XML give the header row of each sheet; GraphPad Prism XML (pzfx) the X/Y column titles of its tables.
+Statistics packages: Stata .dta (releases 105-121), SPSS .sav/.zsav and portable .por, SAS transport (XPORT 5 and
+8/9) give variable names with their labels as `long_name`; only the header or dictionary is read. SAS7BDAT needs the
+optional pyreadstat (`pip install s-uji-fair[extract]`); without it a .sas7bdat gives `None` as before. Not yet:
+xlsb, Apple Numbers, Lotus/Quattro, Minitab, JMP, R (RDS/RData) and MATLAB.
 
 `metadata` holds descriptive metadata stated in the file, with the keys of F-UJI where it has one (`title`, `creator`,
 `contributor`, `publisher`, `publication_date`, `created_date`, `modified_date`, `summary`, `keywords`, `license`,
@@ -169,15 +175,17 @@ the file gives one, e.g. PANGAEA). `metadata_raw` has the same information with 
 Sources so far: PANGAEA text export (citation, licence, project, coverage), BADC-CSV, NASA Ames, LAS (~Well), AGS
 (PROJ, TRAN), mzTab (MTD), mwTab, NASA Ames special comments (summary), ATF, DIF, RINEX, IONEX, ANTEX, SINEX, SP3, NetCDF global attributes (ACDD/CF),
 FITS primary header, EDF+ recording field, FCS keywords, ODF meta.xml / Gnumeric summary, Data Package descriptor,
-EML, DDI citation, GeoPackage gpkg_contents, MEDATLAS cruise header (chief scientist, institute, project,
+EML, DDI citation, GeoPackage gpkg_contents, OOXML docProps, OLE2 SummaryInformation (xls), Stata data label, notes
+and time stamp, SPSS file label and documents, SAS data set labels, MEDATLAS cruise header (chief scientist, institute, project,
 platform, period, region). For SeaDataNet ODV and MEDATLAS the P01 term of the `SDN_parameter_mapping` becomes the
 `standard_name` of a variable (e.g. `SDN:P01::TEMPPR01`); the mapping (P06 unit, L22 instrument) and the
 `sdn_reference` links are in `metadata_raw`.
 
 The binary sample files in `tests/samples/extract` are written by `tools/make_extract_samples.py` (needs netCDF4,
 astropy, pyedflib, flowio, numpy; s-uji itself does not). Real example files (SeaDataNet, NASA Ames, BADC-CSV,
-SINEX) are not kept in the repository: point `S_UJI_EXTRACT_SAMPLES` to a local folder with them (sub folders `sdn/`,
-`nasa_ames/`, `badc/`, `sinex/`), otherwise their tests are skipped; `python tests/external_samples.py` lists the
+SINEX, Excel and statistics files of the pandas test suite) are not kept in the repository: point
+`S_UJI_EXTRACT_SAMPLES` to a local folder with them (sub folders `sdn/`, `nasa_ames/`, `badc/`, `sinex/`, `office/`),
+otherwise their tests are skipped; `python tests/external_samples.py` lists the
 expected files.
 
 An extractor is a function registered for MIME types and PUIDs; it returns a `DataContentReport` or `None`

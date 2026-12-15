@@ -21,6 +21,8 @@ from . import (  # noqa: F401  (modules register their extractors on import)
     databases,
     office,
     packages,
+    spreadsheets,
+    statistics,
     tables,
     text,
     text_headers,

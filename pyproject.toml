@@ -20,6 +20,7 @@ dependencies = []
 [project.optional-dependencies]
 regex = ["regex"]
 api = ["fastapi", "uvicorn", "python-multipart"]
+extract = ["pyreadstat"]  # content extraction of SAS7BDAT; everything else needs no extra package
 test = ["pytest", "httpx", "fastapi", "python-multipart"]
 
 [project.scripts]
