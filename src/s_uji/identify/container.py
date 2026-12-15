@@ -1,4 +1,4 @@
-"""ContainerHelper: opens containers (ZIP, OLE2, GZIP, ...) and checks container signatures."""
+"""ContainerHelper: opens containers (ZIP, OLE2, GZIP, 7z, ...) and checks container signatures."""
 from __future__ import annotations
 
 import gzip
@@ -122,7 +122,45 @@ class ContainerHelper:
             return self._unpack_ole2(source, wanted)
         if ctype == "gzip":
             return self._unpack_gzip(source)
+        if ctype == "7z":
+            return self._unpack_7z(source)
         return {}
+
+    def _unpack_7z(self, source):
+        """7z: the entry names from the archive header (at the end; usually LZMA-compressed, unpacked with the
+        standard lzma module). Entries are never decompressed, so 7z container signatures can only test paths.
+        Besides the full paths, every file extension is offered as a pseudo path "*.ext" (lower case, any folder):
+        <Path>*.mxd</Path> means "some entry ends with .mxd"."""
+        from .sevenzip import SevenZipError, entries
+
+        def read_from(fh, size):
+            def read(offset, n):
+                if offset + n > size:
+                    raise OSError("outside the archive")
+                fh.seek(offset)
+                return fh.read(n)
+
+            return read
+
+        try:
+            if isinstance(source, (str, os.PathLike)):
+                with open(source, "rb") as fh:
+                    size = fh.seek(0, os.SEEK_END)
+                    names = entries(read_from(fh, size), size)
+            else:
+                size = source.seek(0, os.SEEK_END)
+                names = entries(read_from(source, size), size)
+        except (SevenZipError, OSError, ValueError) as e:
+            self.issues.append(f"7z: {e}")
+            return {}
+        packed = {}
+        for name, _empty in names:
+            packed[name] = {"path": name, "name": name.split("/")[-1], "bytes": b"", "puid": None}
+            base = name.rsplit("/", 1)[-1]
+            if "." in base.strip("."):
+                ext = "*." + base.rsplit(".", 1)[-1].lower()
+                packed.setdefault(ext, {"path": ext, "name": ext, "bytes": b"", "puid": None})
+        return packed
 
     GZIP_HEAD = 4096                      # decompressed bytes that gzip container signatures can look at (at least)
     GZIP_READ = 256 * 1024                # compressed bytes read for that

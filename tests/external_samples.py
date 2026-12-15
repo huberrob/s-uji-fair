@@ -1,7 +1,7 @@
 """Real example files that are not kept in the repository.
 
-Set S_UJI_EXTRACT_SAMPLES to a folder with the sub folders sdn/, nasa_ames/, badc/, sinex/ and office/ (file names as
-in the tests). A test whose file is missing is skipped, so the suite also runs without the folder.
+Set S_UJI_EXTRACT_SAMPLES to a folder with the sub folders sdn/, nasa_ames/, badc/, sinex/, office/ and esri/ (file
+names as in the tests). A test whose file is missing is skipped, so the suite also runs without the folder.
 """
 
 import os
@@ -15,7 +15,8 @@ ENV = "S_UJI_EXTRACT_SAMPLES"
 # renamed from FFI-*.prn to FFI-*.na); CEDA/BADC MIDAS Open and MetDB Land SYNOP (BADC-CSV); Swarm normal equations
 # of TU Graz and ASU; GFZ MGEX Bias-SINEX (ftp://ftp.gfz-potsdam.de/pub/GNSS/products/mgex/); office/: test files of
 # pandas 2.2.3 (BSD-3-Clause), https://github.com/pandas-dev/pandas/tree/v2.2.3/pandas/tests/io/ (data/excel,
-# data/stata, data/spss, sas/data).
+# data/stata, data/spss, sas/data); esri/: ArcGIS sample project, map package and toolboxes (Esri samples, provided by
+# R. Huber).
 FILES = {
     "sdn": [
         "Medatlas_timeseries_tidegauge.txt",
@@ -75,6 +76,13 @@ FILES = {
         "test1.xlsx",
         "test_multisheet.xls",
         "umlauts.sav",
+    ],
+    "esri": [
+        "Adjust_Sample_Data_Dates_Tools_pro.tbx",
+        "Incident_Analysis_Tools_pro.tbx",
+        "KestrelHabitatSuitability.aprx",
+        "Sample_Tools.tbx",
+        "water-distribution-network.mpk",
     ],
 }
 

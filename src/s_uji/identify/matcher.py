@@ -39,7 +39,8 @@ class FileMatcher:
                        "fmt/189": "zip",
                        "application/zip": "zip", "application/gzip": "gzip", "application/x-gzip": "gzip",
                        "application/x-tar": "tar", "application/x-gtar": "tar", "application/x-ustar": "tar",
-                       "application/x-tika-msoffice": "ole2"}
+                       "application/x-tika-msoffice": "ole2",
+                       "fmt/484": "7z", "application/x-7z-compressed": "7z"}
     APPLY_DROID_PRIORITY = True       # False: only the score decides (ignore HasPriorityOverFileFormatID)
     SUPERSEDE_PARENTS = frozenset({"application/pdf", "image/jp2"})        # GeoPDF / Illustrator supersede the plain PDF match
     READ_CAP = 256 * 1024             # identify_file: at most this much of the head / tail is read
@@ -505,12 +506,33 @@ class FileMatcher:
                 "category": (matches[0].get("category") or [None])[0] if matches else None,
                 "identifiers": cls.identifiers_of(matches[0] if matches else None), "details": details}
 
+    def _with_fuji(self, rec):
+        """Add the F-UJI file type of the best match after "category": fuji_key, level (the reasons it is listed),
+        lifecycle, introduced, discipline (all None if not listed). Looked up by PUID, then the preferred MIME type,
+        then the other MIME types of the format; never by extension."""
+        from .fuji import fuji_fields
+
+        best = rec["details"][0] if rec.get("details") else {}
+        ids = [best.get("puid")] + [i["value"] for i in rec.get("identifiers", [])] + [best.get("mime")]
+        for fid in list(ids):
+            fmt = self.formats.get(fid) if fid else None
+            if fmt:
+                ids += list(fmt.get("all_mimes") or [])
+        fields = fuji_fields([i for i in ids if i])
+        out = {}
+        for key, value in rec.items():
+            out[key] = value
+            if key == "category":
+                out.update(fields)
+        return out
+
     def identify(self, data, filename=None, extract=False, **kw):
-        """Identify `data` (bytes): result record {"filename", "filesize", "format_name", "category", "identifiers", "details"}.
+        """Identify `data` (bytes): result record {"filename", "filesize", "format_name", "category", "fuji_key", "level",
+        "lifecycle", "introduced", "discipline", "identifiers", "details"}.
         size=N and head_len=H: `data` is the first H bytes of a file of N bytes joined with its last bytes (an upload
         cut to head + tail); containers (ZIP, OLE2) are then read through their directory at the end.
         extract=True: also "content", the variables and text of the file (s_uji.extract), or None."""
-        rec = self.record(self._match_list(data, filename, **kw), filename, kw.get("size", len(data)))
+        rec = self._with_fuji(self.record(self._match_list(data, filename, **kw), filename, kw.get("size", len(data))))
         if extract:
             self._add_content(rec, data, filename, kw.get("size"), kw.get("head_len"))
         return rec
@@ -518,7 +540,7 @@ class FileMatcher:
     def identify_file(self, path, extract=False, **kw):
         """Identify a file (head and tail are read, see read_file()): result record.
         extract=True: also "content" (s_uji.extract), from the first EXTRACT_HEAD and last EXTRACT_TAIL bytes."""
-        rec = self.record(self._list_file(path, **kw), path, None)
+        rec = self._with_fuji(self.record(self._list_file(path, **kw), path, None))
         if extract:
             data, size = self.read_file_sized(path, self.EXTRACT_HEAD, self.EXTRACT_TAIL)
             head_len = self.EXTRACT_HEAD if size > len(data) else None
@@ -540,7 +562,7 @@ class FileMatcher:
         """Identify many files: generator (path, record), in the order of `paths`. Head and tail are prefetched in threads.
         Unreadable file: record None (reason in self.read_errors)."""
         for path, res in self._list_files(paths, **kw):
-            yield path, (None if res is None else self.record(res, path, None))
+            yield path, (None if res is None else self._with_fuji(self.record(res, path, None)))
 
     # --- Contents of archives ---------------------------------------------------
     def identify_inner(self, path, max_entries=500, max_entry_bytes=64 << 20, depth=1, **kw):

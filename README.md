@@ -17,7 +17,9 @@ src/s_uji/        package (pip install -e .)
     index.py               AnchorIndex, TrieNode
     sequence.py            SequenceMatcher
     pattern.py             Pattern (DROID pattern language), Score (bits)
-    container.py           ContainerHelper (ZIP, OLE2, GZIP), SparseFile
+    container.py           ContainerHelper (ZIP, OLE2, GZIP, 7z), SparseFile
+    sevenzip.py            entry names of 7z archives (header, LZMA/LZMA2 via the lzma module)
+    fuji.py                F-UJI file types of the best match (config/fuji_formats.json)
     importers/             base.py, droid.py, tika.py   (one file per signature format)
     updater.py             SignatureUpdater: downloads missing DROID / Tika files
   extract/               content extraction: variables, text, metadata (see "Content extraction")
@@ -26,6 +28,7 @@ src/s_uji/        package (pip install -e .)
   api.py                 REST API (FastAPI): POST /identify, GET /health
   auth.py                HTTP Basic login of the API (users from config/user.txt)
   config/user.txt        default users file (demo / demo)
+  config/fuji_formats.json  F-UJI file types (made by tools/update_fuji_formats.py)
   signatures/            data (shipped with the wheel), see "Signatures" below
 tools/                   helper scripts
 tests/                   pytest -q   (samples, regex safety, extension rule, unit tests)
@@ -51,6 +54,11 @@ Result of one file:
   "filesize": 84231,
   "format_name": "Acrobat PDF 1.4 - Portable Document Format",
   "category": "Page Description",
+  "fuji_key": "portable_document_format",
+  "level": ["long term format", "archive format"],
+  "lifecycle": "active",
+  "introduced": "1990s",
+  "discipline": ["interdisciplinary"],
   "identifiers": [
     {"value": "application/pdf", "scheme": "MIME",   "uri": null},
     {"value": "fmt/18",          "scheme": "PRONOM", "uri": "https://www.nationalarchives.gov.uk/pronom/fmt/18"}
@@ -67,6 +75,14 @@ match has one. `details` holds all matches, best first. Empty file: `application
 `category` is the main PRONOM format type of the best match (`"Image"`; if there are several, the first one:
 `["Image", "Dataset"]` -> `"Image"`); for formats without a PRONOM type
 it comes from the MIME type (image/ -> Image, text/ -> Text, chemical/ -> Dataset).
+
+`fuji_key`, `level`, `lifecycle`, `introduced` and `discipline` come from the F-UJI file type list (Robert Huber,
+F-UJI file types, CC BY 4.0), shipped as `config/fuji_formats.json`: the key of the entry, its `reason` list as
+`level` (scientific format, open format, archive format, long term format), whether the format is active or legacy,
+the decade it appeared and its disciplines. The entry of the best match is looked up by PUID, then by its MIME types,
+never by file extension; if several entries name the identifier, the one that lists it first wins, then the more
+specific one (fewer identifiers). Formats not in the list give `null` in all five fields. After a change of the YAML
+in F-UJI: `python tools/update_fuji_formats.py path/to/file_types.yaml` (needs PyYAML).
 
 ## REST API
 
@@ -229,7 +245,10 @@ fails you get a warning and the matcher continues with what it has. Switch off w
 Own signatures go into the `custom/` folder (`signatures/custom/custom.xml`) and **must be written in Tika MIME XML format**
 (`<mime-type>` with `<magic>`/`<match>`, `<glob>`, `<sub-class-of>`), not as DROID XML. Never change the upstream folders:
 the next update would overwrite it. Only container signatures (ZIP/OLE2 contents) are an exception: they go to
-`droid/custom_container.xml` in DROID container format. Further `*.xml` files in `custom/` or a new sub folder with Tika-format
+`droid/custom_container.xml` in DROID container format. Besides ZIP and OLE2 it knows two container types of its own:
+`GZIP` (the first decompressed bytes as the single entry `.`) and `7Z` (the entry names from the 7z header; entries are
+not decompressed, so only paths can be tested, and `*.ext` stands for "some entry ends with .ext"). A container format
+whose mapping names a MIME type instead of a PUID gets that MIME type as identifier. Further `*.xml` files in `custom/` or a new sub folder with Tika-format
 XML are loaded as additional sources. The rules are under "Rules for custom.xml" below.
 
 ## Where the files are
