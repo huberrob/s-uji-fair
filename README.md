@@ -181,7 +181,14 @@ and Excel 2003 XML give the header row of each sheet; GraphPad Prism XML (pzfx) 
 Statistics packages: Stata .dta (releases 105-121), SPSS .sav/.zsav and portable .por, SAS transport (XPORT 5 and
 8/9) give variable names with their labels as `long_name`; only the header or dictionary is read. SAS7BDAT needs the
 optional pyreadstat (`pip install s-uji-fair[extract]`); without it a .sas7bdat gives `None` as before. Not yet:
-xlsb, Apple Numbers, Lotus/Quattro, Minitab, JMP, R (RDS/RData) and MATLAB.
+xlsb, Apple Numbers, Lotus/Quattro, Minitab, JMP, R (RDS/RData) and MATLAB. Geodata (standard library only, no
+GDAL): GeoTIFF (also BigTIFF and COG; bands with name and unit from the GDAL_METADATA tag, CRS from the GeoKeys,
+extent, TIFF text tags), zipped shapefiles (attribute fields from the .dbf, CRS from the .prj, extent from the .shp),
+.shp, .prj and ESRI ASCII grid headers, FlatGeobuf (columns, envelope, CRS), GeoJSON and TopoJSON (feature
+properties), KML and KMZ (schema fields, extended data, also layer files of a KMZ), GPX (point fields and extension
+elements) and GML feature collections (feature properties). `coverage_spatial` is "W S E N" in degrees; projected
+extents are converted for UTM (WGS 84 and ETRS89) and Web Mercator, other projected extents stay in
+`metadata_raw` (`bbox`, `crs`).
 
 `metadata` holds descriptive metadata stated in the file, with the keys of F-UJI where it has one (`title`, `creator`,
 `contributor`, `publisher`, `publication_date`, `created_date`, `modified_date`, `summary`, `keywords`, `license`,

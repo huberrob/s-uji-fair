@@ -19,6 +19,8 @@ from __future__ import annotations
 from . import (  # noqa: F401  (modules register their extractors on import)
     binary_headers,
     databases,
+    geo,
+    geo_markup,
     office,
     packages,
     spreadsheets,
