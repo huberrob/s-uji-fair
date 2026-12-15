@@ -18,6 +18,7 @@ src/s_uji/        package (pip install -e .)
     sequence.py            SequenceMatcher
     pattern.py             Pattern (DROID pattern language), Score (bits)
     container.py           ContainerHelper (ZIP, OLE2, GZIP, 7z), SparseFile
+    compound.py            OLE2 compound file reader (used when olefile is missing, and by extract)
     sevenzip.py            entry names of 7z archives (header, LZMA/LZMA2 via the lzma module)
     fuji.py                F-UJI file types of the best match (config/fuji_formats.json)
     importers/             base.py, droid.py, tika.py   (one file per signature format)
@@ -245,10 +246,12 @@ fails you get a warning and the matcher continues with what it has. Switch off w
 Own signatures go into the `custom/` folder (`signatures/custom/custom.xml`) and **must be written in Tika MIME XML format**
 (`<mime-type>` with `<magic>`/`<match>`, `<glob>`, `<sub-class-of>`), not as DROID XML. Never change the upstream folders:
 the next update would overwrite it. Only container signatures (ZIP/OLE2 contents) are an exception: they go to
-`droid/custom_container.xml` in DROID container format. Besides ZIP and OLE2 it knows two container types of its own:
+`droid/custom_container.xml` in DROID container format (OLE2 files are read with olefile if it is installed, otherwise
+with s_uji's own reader). Besides ZIP and OLE2 it knows two container types of its own:
 `GZIP` (the first decompressed bytes as the single entry `.`) and `7Z` (the entry names from the 7z header; entries are
 not decompressed, so only paths can be tested, and `*.ext` stands for "some entry ends with .ext"). A container format
-whose mapping names a MIME type instead of a PUID gets that MIME type as identifier. Further `*.xml` files in `custom/` or a new sub folder with Tika-format
+whose mapping names a MIME type instead of a PUID gets that MIME type as identifier; formats without a PUID are always
+mapped to a MIME type this way (BagIt, REFI-QDA, ATLAS.ti, DCP, Darwin Core Archive, ArcGIS, ...). Further `*.xml` files in `custom/` or a new sub folder with Tika-format
 XML are loaded as additional sources. The rules are under "Rules for custom.xml" below.
 
 ## Where the files are

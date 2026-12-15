@@ -714,8 +714,8 @@
   },
   "atlas_ti_copy_bundle": {
    "name": "ATLAS.ti Project Bundle",
-   "puid": [
-    "custom/atlasti-bundle"
+   "mime": [
+    "application/x-atlasti-bundle+zip"
    ],
    "reason": [
     "scientific format"
@@ -1008,8 +1008,8 @@
   },
   "bagit": {
    "name": "BagIt",
-   "puid": [
-    "custom/bagit-zip"
+   "mime": [
+    "application/x-bagit+zip"
    ],
    "reason": [
     "archive format"
@@ -2764,8 +2764,8 @@
   },
   "digital_cinema_package": {
    "name": "Digital Cinema Package (DCP)",
-   "puid": [
-    "custom/dcp"
+   "mime": [
+    "application/x-digital-cinema-package+zip"
    ],
    "reason": [
     "archive format"
@@ -10152,8 +10152,10 @@
   "rotterdam_exchange_format_initiative_qualitative_data_analysis": {
    "name": "Rotterdam Exchange Format Initiative Qualitative Data Analysis (REFI-QDA)",
    "puid": [
-    "fmt/2026",
-    "custom/refi-qda-project"
+    "fmt/2026"
+   ],
+   "mime": [
+    "application/x-refi-qda-project+zip"
    ],
    "reason": [
     "scientific format",

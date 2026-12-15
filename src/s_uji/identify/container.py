@@ -361,6 +361,49 @@ class ContainerHelper:
             if fobj is not opener:
                 fobj.close()
 
+    def _unpack_ole2_stdlib(self, source, wanted=None):
+        """OLE2 streams without olefile: s_uji's own compound file reader (standard library). Same paths and content
+        as _unpack_ole2; a damaged or cut file whose directory cannot be read gives no entries (issues says why)."""
+        from .compound import CompoundFile, Missing
+
+        def reader_of(fh):
+            def read(offset, n):
+                fh.seek(offset)
+                return fh.read(n)
+
+            return read
+
+        need, packed = self.content_extents(), {}
+        fh = None
+        try:
+            if isinstance(source, (str, os.PathLike)):
+                fh = open(source, "rb")  # noqa: SIM115  (closed in finally, read by the reader below)
+                size = os.fstat(fh.fileno()).st_size
+                cf = CompoundFile(size=size, reader=reader_of(fh))
+            else:
+                size = source.seek(0, os.SEEK_END)
+                cf = CompoundFile(size=size, reader=reader_of(source))
+            for name in cf.streams:
+                path = "/".join(e.lstrip("\x00\x01\x02\x03\x04\x05\x06") for e in name.split("/"))
+                if wanted is not None and path not in wanted:
+                    continue
+                content = b""
+                if path in need:
+                    head, tail = need[path]
+                    limit = max(head, self.OLE2_MIN_READ) if head is not None and not tail else cf.streams[name][1]
+                    try:
+                        content = cf.open(name, limit)
+                    except Missing:
+                        continue
+                packed[path] = {"path": path, "name": path.split("/")[-1], "bytes": content, "puid": None}
+        except (Missing, OSError, ValueError, struct.error) as e:
+            self.issues = [f"OLE2: {e}"]
+            return {}
+        finally:
+            if fh is not None:
+                fh.close()
+        return packed
+
     def _read_ole_stream(self, ole, entry, head, tail):
         """Bytes of one OLE2 stream. If only the beginning is needed from a large stream, just its first sectors are
         loaded (olefile's openstream would read all of it: tens of ms for a 20 MB WordDocument)."""
@@ -379,7 +422,7 @@ class ContainerHelper:
         try:
             import olefile
         except ImportError:
-            return {}
+            return self._unpack_ole2_stdlib(source, wanted)
         packed = {}
         if isinstance(source, (str, os.PathLike)):                # one sequential read instead of many small ones
             try:
