@@ -283,6 +283,9 @@ def _plain(sample):
     mimes=(
         "text/csv",
         "text/tab-separated-values",
+        "text/comma-separated-values",
+        "text/x-comma-separated-values",
+        "text/tsv",
         "text/x-sdrf-proteomics",
         "text/x-ensembl-vep",
         "text/x-airr-rearrangement",

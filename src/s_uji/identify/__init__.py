@@ -4,7 +4,8 @@ from s_uji.identify import FileMatcher        # also: from s_uji import FileMatc
 record = FileMatcher.cached().identify(data, "file.nc")
 """
 
-from .container import ContainerHelper, SparseFile
+from ..containers import SparseFile
+from .container import ContainerHelper
 from .importers import DroidImporter, SignatureImporter, TikaDecoder, TikaImporter
 from .index import AnchorIndex, TrieNode
 from .matcher import FileMatcher

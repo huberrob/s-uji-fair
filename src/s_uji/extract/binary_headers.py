@@ -518,7 +518,7 @@ def numpy_npz(sample):
 
 
 def _sparse(sample):
-    from ..identify.container import SparseFile
+    from ..containers import SparseFile
 
     return SparseFile(sample.head, sample.tail, sample.size)
 

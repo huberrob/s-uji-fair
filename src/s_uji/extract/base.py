@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import importlib.util
 import re
+import threading
 from dataclasses import asdict, dataclass, field
 from typing import Callable
 
@@ -102,12 +103,14 @@ class FileSample:
     """The bytes F-UJI (or the API) has of a file: the whole file, or its head and tail.
 
     data/size/head_len follow FileMatcher.identify(): with head_len, ``data`` is the first head_len bytes joined with
-    the last bytes of a file of ``size`` bytes.
+    the last bytes of a file of ``size`` bytes. matcher: the FileMatcher that identified the file; extractors that
+    identify embedded files (members of archives) use it (see matcher_of()).
     """
 
-    def __init__(self, data: bytes, size: int | None = None, head_len: int | None = None, filename=None):
+    def __init__(self, data: bytes, size: int | None = None, head_len: int | None = None, filename=None, matcher=None):
         data = bytes(data or b"")
         self.filename = filename
+        self.matcher = matcher
         if head_len is not None and 0 <= head_len <= len(data):
             self.head, self.tail = data[:head_len], data[head_len:]
         else:
@@ -167,6 +170,7 @@ class Extractor:
     mimes: tuple = ()
     puids: tuple = ()
     requires: tuple = ()
+    fallback: bool = False
 
     @property
     def available(self) -> bool:
@@ -174,18 +178,23 @@ class Extractor:
         return all(importlib.util.find_spec(m) is not None for m in self.requires)
 
 
-_REGISTRY: dict = {}  # lower-case MIME type or PUID -> [Extractor], in registration order
+_REGISTRY: dict = {}  # lower-case MIME type or PUID -> [Extractor], in registration order, fallbacks last
 _EXTRACTORS: list = []
 
 
-def extractor(name: str, mimes=(), puids=(), requires=()):
-    """Decorator: register ``func(sample) -> DataContentReport | None`` for the given MIME types and PUIDs."""
+def extractor(name: str, mimes=(), puids=(), requires=(), fallback=False):
+    """Decorator: register ``func(sample) -> DataContentReport | None`` for the given MIME types and PUIDs.
+
+    A fallback extractor (e.g. generic ZIP or gzip) is tried after all others of the same key, whatever the order in
+    which the modules are imported."""
 
     def deco(func):
-        ex = Extractor(name, func, tuple(mimes), tuple(puids), tuple(requires))
+        ex = Extractor(name, func, tuple(mimes), tuple(puids), tuple(requires), fallback)
         _EXTRACTORS.append(ex)
         for key in (*mimes, *puids):
-            _REGISTRY.setdefault(key.lower(), []).append(ex)
+            chain = _REGISTRY.setdefault(key.lower(), [])
+            pos = len(chain) if fallback else next((i for i, e in enumerate(chain) if e.fallback), len(chain))
+            chain.insert(pos, ex)
         return func
 
     return deco
@@ -330,16 +339,22 @@ def _run(ex: Extractor, sample: FileSample, warnings: list) -> DataContentReport
         return None
 
 
-def extract_content(record: dict, data: bytes, size=None, head_len=None, filename=None) -> DataContentReport | None:
+def extract_content(
+    record: dict, data: bytes, size=None, head_len=None, filename=None, matcher=None
+) -> DataContentReport | None:
     """Variables and text of a data file whose format s-uji identified.
 
     record: identification record of FileMatcher.identify() for the same bytes.
     data, size, head_len: as for FileMatcher.identify() (head + tail of a large file, or the whole file).
+    matcher: the FileMatcher that made the record; used to identify the members of archives (default: one
+    FileMatcher.cached() per process).
     Returns None if no extractor applies and the file is not text (the behaviour without extraction).
     """
     if size is None:
         size = record.get("filesize")
-    sample = FileSample(data, size=size, head_len=head_len, filename=filename or record.get("filename"))
+    sample = FileSample(
+        data, size=size, head_len=head_len, filename=filename or record.get("filename"), matcher=matcher
+    )
     warnings, tried = [], set()
     for key in format_keys(record):
         for ex in _REGISTRY.get(key, ()):
@@ -360,3 +375,50 @@ def extract_content(record: dict, data: bytes, size=None, head_len=None, filenam
         return None
     report.warnings[:0] = warnings
     return _finish(report, "text", sample)
+
+
+# --- Identification and extraction in one step ---------------------------------------------------------------------
+# bytes read by identify_and_extract_file(): F-UJI's default content size and a tail as large as for containers
+EXTRACT_HEAD = 5_000_000
+EXTRACT_TAIL = 256 * 1024
+
+_default = {}
+_default_lock = threading.Lock()
+
+
+def default_matcher():
+    """The FileMatcher used when none is given: FileMatcher.cached(), loaded once per process."""
+    with _default_lock:
+        if "fm" not in _default:
+            from ..identify import FileMatcher
+
+            _default["fm"] = FileMatcher.cached()
+        return _default["fm"]
+
+
+def matcher_of(sample: FileSample):
+    """The matcher of a sample (the one that identified the file), else default_matcher()."""
+    return sample.matcher if sample.matcher is not None else default_matcher()
+
+
+def identify_and_extract(data: bytes, filename=None, matcher=None, size=None, head_len=None) -> dict:
+    """Identification record of `data` (FileMatcher.identify) plus "content": the report as a dict (as_dict()), or
+    None. size/head_len: as for FileMatcher.identify() (head + tail of a large file)."""
+    fm = matcher if matcher is not None else default_matcher()
+    kw = {k: v for k, v in (("size", size), ("head_len", head_len)) if v is not None}
+    record = fm.identify(data, filename, **kw)
+    report = extract_content(record, data, size=size, head_len=head_len, filename=filename, matcher=fm)
+    record["content"] = report.as_dict() if report is not None else None
+    return record
+
+
+def identify_and_extract_file(path, matcher=None, head: int = EXTRACT_HEAD, tail: int = EXTRACT_TAIL) -> dict:
+    """Identification record of a file (FileMatcher.identify_file) plus "content", extracted from its first `head`
+    and last `tail` bytes."""
+    fm = matcher if matcher is not None else default_matcher()
+    record = fm.identify_file(path)
+    data, size = fm.read_file_sized(path, head, tail)
+    head_len = head if size > len(data) else None
+    report = extract_content(record, data, size=size, head_len=head_len, filename=str(path), matcher=fm)
+    record["content"] = report.as_dict() if report is not None else None
+    return record

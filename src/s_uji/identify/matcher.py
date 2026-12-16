@@ -1,8 +1,6 @@
 """FileMatcher: loads all importers into one index; stages, priority, fallbacks, public API."""
 from __future__ import annotations
 
-import bz2
-import gzip
 import io
 import lzma
 import os
@@ -18,6 +16,7 @@ import zlib
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from ..containers import compression_of, content_name, open_stream
 from .container import ContainerHelper, SparseFile
 from .importers.droid import DroidImporter
 from .importers.tika import TikaImporter
@@ -40,7 +39,9 @@ class FileMatcher:
                        "application/zip": "zip", "application/gzip": "gzip", "application/x-gzip": "gzip",
                        "application/x-tar": "tar", "application/x-gtar": "tar", "application/x-ustar": "tar",
                        "application/x-tika-msoffice": "ole2",
-                       "fmt/484": "7z", "application/x-7z-compressed": "7z"}
+                       "fmt/484": "7z", "application/x-7z-compressed": "7z",
+                       "x-fmt/268": "bzip2", "application/x-bzip2": "bzip2", "application/x-bzip": "bzip2",
+                       "fmt/1098": "xz", "application/x-xz": "xz"}
     APPLY_DROID_PRIORITY = True       # False: only the score decides (ignore HasPriorityOverFileFormatID)
     SUPERSEDE_PARENTS = frozenset({"application/pdf", "image/jp2"})        # GeoPDF / Illustrator supersede the plain PDF match
     READ_CAP = 256 * 1024             # identify_file: at most this much of the head / tail is read
@@ -310,10 +311,10 @@ class FileMatcher:
             for m in matches:
                 m["note"] = "Container damaged: " + "; ".join(self.container_helper.issues[:3])
         content = []
-        if not matches and ctype in ("zip", "gzip", "tar"):          # generic container: identify each entry
+        if not matches and ctype in ("zip", "gzip", "tar", "bzip2", "xz"):   # generic container: identify each entry
             src = source
             kids = self.container_helper.zip_children(src, skip=self.container_index) if ctype == "zip" \
-                else self.container_helper.stream_children(src, ctype)
+                else self.container_helper.stream_children(src, ctype, filename)
             for name, cdata, *entry_size in kids:
                 if cdata is None:                                 # not read (unknown part of the file): by extension
                     child = self._extension_matches(name, Path(name).name) or [
@@ -526,37 +527,18 @@ class FileMatcher:
                 out.update(fields)
         return out
 
-    def identify(self, data, filename=None, extract=False, **kw):
+    def identify(self, data, filename=None, **kw):
         """Identify `data` (bytes): result record {"filename", "filesize", "format_name", "category", "fuji_key", "level",
         "lifecycle", "introduced", "discipline", "identifiers", "details"}.
         size=N and head_len=H: `data` is the first H bytes of a file of N bytes joined with its last bytes (an upload
         cut to head + tail); containers (ZIP, OLE2) are then read through their directory at the end.
-        extract=True: also "content", the variables and text of the file (s_uji.extract), or None."""
-        rec = self._with_fuji(self.record(self._match_list(data, filename, **kw), filename, kw.get("size", len(data))))
-        if extract:
-            self._add_content(rec, data, filename, kw.get("size"), kw.get("head_len"))
-        return rec
+        Variables and text of the file: s_uji.extract (identify_and_extract, extract_content)."""
+        return self._with_fuji(self.record(self._match_list(data, filename, **kw), filename, kw.get("size", len(data))))
 
-    def identify_file(self, path, extract=False, **kw):
+    def identify_file(self, path, **kw):
         """Identify a file (head and tail are read, see read_file()): result record.
-        extract=True: also "content" (s_uji.extract), from the first EXTRACT_HEAD and last EXTRACT_TAIL bytes."""
-        rec = self._with_fuji(self.record(self._list_file(path, **kw), path, None))
-        if extract:
-            data, size = self.read_file_sized(path, self.EXTRACT_HEAD, self.EXTRACT_TAIL)
-            head_len = self.EXTRACT_HEAD if size > len(data) else None
-            self._add_content(rec, data, path, size, head_len)
-        return rec
-
-    # bytes read by identify_file(extract=True): F-UJI's default content size and a tail as large as for containers
-    EXTRACT_HEAD = 5_000_000
-    EXTRACT_TAIL = 256 * 1024
-
-    @staticmethod
-    def _add_content(rec, data, filename, size, head_len):
-        from ..extract import extract_content  # imported late: the matcher does not need it
-
-        report = extract_content(rec, data, size=size, head_len=head_len, filename=filename)
-        rec["content"] = report.as_dict() if report is not None else None
+        Variables and text of the file: s_uji.extract (identify_and_extract_file)."""
+        return self._with_fuji(self.record(self._list_file(path, **kw), path, None))
 
     def identify_files(self, paths, **kw):
         """Identify many files: generator (path, record), in the order of `paths`. Head and tail are prefetched in threads.
@@ -636,20 +618,14 @@ class FileMatcher:
                             emit(ti.name, dst, ti.size, cut)
                     return out
                 with open(path, "rb") as fh:
-                    magic = fh.read(6)
-                opener = None
-                if magic[:2] == b"\x1f\x8b":
-                    opener, ext = gzip.open, ".gz"
-                elif magic[:3] == b"BZh":
-                    opener, ext = bz2.open, ".bz2"
-                elif magic[:6] == b"\xfd7zXZ\x00":
-                    opener, ext = lzma.open, ".xz"
-                if opener:
+                    magic = fh.read(1024)
+                kind = compression_of(magic)
+                if kind:
                     base = os.path.basename(path)
-                    name = base[:-len(ext)] if base.lower().endswith(ext) and len(base) > len(ext) else base + ".out"
+                    name = content_name(magic, base, base + ".out")    # gzip FNAME, else without .gz/.bz2/.xz
                     dst = os.path.join(tmp, name)
                     try:
-                        with opener(path, "rb") as src:
+                        with open(path, "rb") as raw, open_stream(raw, kind) as src:
                             n, cut = copy_limited(src, dst)
                     except (OSError, EOFError, lzma.LZMAError, zlib.error):
                         return out

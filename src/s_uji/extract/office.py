@@ -129,7 +129,7 @@ def open_zip(sample):
     """ZipFile over the whole file or, for a large file, over head and tail (central directory at the end)."""
     if sample.is_complete:
         return zipfile.ZipFile(io.BytesIO(sample.data))
-    from ..identify.container import SparseFile
+    from ..containers import SparseFile
 
     return zipfile.ZipFile(SparseFile(sample.head, sample.tail, sample.size))
 

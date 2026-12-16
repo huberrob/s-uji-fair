@@ -1,12 +1,12 @@
 """OLE2 property sets SummaryInformation and DocumentSummaryInformation (title, author, dates, ...), which every OLE2
-office file carries. The compound file reader itself is s_uji.identify.compound (re-exported here)."""
+office file carries. The compound file reader itself is s_uji.containers.compound (re-exported here)."""
 
 from __future__ import annotations
 
 import struct
 from datetime import datetime, timedelta, timezone
 
-from ..identify.compound import ENDOFCHAIN, FREESECT, MAGIC, NOSTREAM, CompoundFile, Missing
+from ..containers.compound import ENDOFCHAIN, FREESECT, MAGIC, NOSTREAM, CompoundFile, Missing
 
 __all__ = ["ENDOFCHAIN", "FREESECT", "MAGIC", "NOSTREAM", "CompoundFile", "Missing", "ole_metadata", "property_set"]
 

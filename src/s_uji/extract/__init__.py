@@ -11,18 +11,30 @@ the file extension. Without a matching extractor, text files (recognised by thei
     report = extract_content(record, data, size=size, head_len=head_len)   # DataContentReport or None
     report.variable_names(), report.text, report.method, report.complete, report.metadata, report.metadata_raw
 
-or in one step: ``fm.identify(data, name, extract=True)`` adds ``record["content"] = report.as_dict()``.
+or in one step (identification record plus ``record["content"] = report.as_dict()``):
+
+    from s_uji.extract import identify_and_extract, identify_and_extract_file
+
+    record = identify_and_extract(data, "file.na", matcher=fm, size=size, head_len=head_len)
+    record = identify_and_extract_file("path/file.na", matcher=fm)
+
+s_uji.identify does not use s_uji.extract; the extractors identify embedded files (members of archives) with the
+matcher passed here (default: one FileMatcher.cached() per process).
 """
 
 from __future__ import annotations
 
 from . import (  # noqa: F401  (modules register their extractors on import)
+    archives,
     binary_headers,
     databases,
     geo,
     geo_markup,
+    hdf5,
+    matlab,
     office,
     packages,
+    rdata,
     spreadsheets,
     statistics,
     tables,
@@ -30,6 +42,8 @@ from . import (  # noqa: F401  (modules register their extractors on import)
     text_headers,
 )
 from .base import (
+    EXTRACT_HEAD,
+    EXTRACT_TAIL,
     FUJI_METADATA_KEYS,
     MAX_TEXT_CHARS,
     MAX_VARIABLES,
@@ -38,13 +52,19 @@ from .base import (
     DataContentReport,
     DataVariable,
     FileSample,
+    default_matcher,
     extract_content,
     extractor,
     format_keys,
+    identify_and_extract,
+    identify_and_extract_file,
+    matcher_of,
     registered_extractors,
 )
 
 __all__ = [
+    "EXTRACT_HEAD",
+    "EXTRACT_TAIL",
     "FUJI_METADATA_KEYS",
     "MAX_TEXT_CHARS",
     "MAX_VARIABLES",
@@ -53,8 +73,12 @@ __all__ = [
     "DataContentReport",
     "DataVariable",
     "FileSample",
+    "default_matcher",
     "extract_content",
     "extractor",
     "format_keys",
+    "identify_and_extract",
+    "identify_and_extract_file",
+    "matcher_of",
     "registered_extractors",
 ]

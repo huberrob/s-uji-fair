@@ -119,7 +119,13 @@ def _dta_new(data: bytes) -> tuple:
 
 @extractor(
     "stata-dta",
-    mimes=("application/x-stata-dta", "application/x-stata", "application/x-stata-13", "application/x-stata-14"),
+    mimes=(
+        "application/x-stata-dta",
+        "application/x-stata",
+        "application/x-stata-13",
+        "application/x-stata-14",
+        "application/x-stata-15",
+    ),
     puids=("fmt/1029", "fmt/1030", "fmt/1031", "fmt/1032", "fmt/1033", "fmt/1034", "fmt/1035", "fmt/1036", "fmt/1037"),
 )
 def stata_dta(sample):
@@ -481,7 +487,7 @@ MAX_SAS_BYTES = 512 * 1024 * 1024
 
 @extractor(
     "sas7bdat",
-    mimes=("application/x-sas-data",),
+    mimes=("application/x-sas-data", "application/x-sas-system"),
     puids=(
         "fmt/607",
         "fmt/608",

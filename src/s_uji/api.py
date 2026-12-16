@@ -81,12 +81,14 @@ def create_app(matcher: Optional[FileMatcher] = None, max_bytes: int = MAX_BYTES
     def identify_locked(data: bytes, filename: Optional[str], size: Optional[int] = None, head_len: Optional[int] = None,
                         extract: bool = False):
         fm = get_matcher()
-        kw = {} if size is None else {"size": size}
-        if extract:
-            kw["extract"] = True
-        if head_len is not None:
-            kw["head_len"] = head_len
         with lock:
+            if extract:
+                from .extract import identify_and_extract  # imported on first use
+
+                return identify_and_extract(data, filename, matcher=fm, size=size, head_len=head_len)
+            kw = {} if size is None else {"size": size}
+            if head_len is not None:
+                kw["head_len"] = head_len
             return fm.identify(data, filename, **kw)
 
     @app.get("/", response_class=HTMLResponse, include_in_schema=False)

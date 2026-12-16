@@ -20,7 +20,9 @@ dependencies = []
 [project.optional-dependencies]
 regex = ["regex"]
 api = ["fastapi", "uvicorn", "python-multipart"]
-extract = ["pyreadstat"]  # content extraction of SAS7BDAT; everything else needs no extra package
+# content extraction: pyreadstat for SAS7BDAT, pyfive (pure Python) for HDF5, NetCDF-4 and MATLAB 7.3; h5py is
+# used instead if installed without pyfive. Everything else needs no extra package.
+extract = ["pyreadstat", "pyfive"]
 test = ["pytest", "httpx", "fastapi", "python-multipart"]
 
 [project.scripts]

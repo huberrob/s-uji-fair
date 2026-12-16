@@ -9,9 +9,9 @@ import sys
 
 def main(path):
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))  # run from a checkout
-    from s_uji import FileMatcher
+    from s_uji.extract import identify_and_extract_file
 
-    rec = FileMatcher.cached().identify_file(path, extract=True)
+    rec = identify_and_extract_file(path)
     ids = ", ".join(i["value"] for i in rec["identifiers"])
     print(f"File:     {rec['filename']} ({rec['filesize']} bytes)")
     print(f"Format:   {rec['format_name']} [{ids}]")
@@ -36,4 +36,4 @@ def main(path):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else r"C:\Users\rhuber\Documents\Jupyter\file_magic\science_files\ctd_dy052_001_2db.nc")
+    main(sys.argv[1] if len(sys.argv) > 1 else r"C:\Users\rhuber\Documents\GitHub\suji\tests\samples\extract\amber.nc")

@@ -1,47 +1,20 @@
-"""ContainerHelper: opens containers (ZIP, OLE2, GZIP, 7z, ...) and checks container signatures."""
+"""ContainerHelper: opens containers (ZIP, OLE2, GZIP, 7z, ...) and checks container signatures. The readers
+themselves (SparseFile, OLE2, 7z, compressed streams, ZIP local headers) are in s_uji.containers."""
 from __future__ import annotations
 
-import gzip
 import io
+import lzma
 import os
 import struct
 import tarfile
 import zipfile
 import zlib
 
+from ..containers import compression_of, content_name, decompress_head, open_stream
+from ..containers import zip_local_entries as _zip_local_entries
+from ..containers.sparse import SparseFile
 
-class SparseFile(io.RawIOBase):
-    """Read-only file of `size` bytes of which only the first len(head) and the last len(tail) bytes are known
-    (a large upload that was cut to head + tail). Reading inside the gap raises OSError, so zipfile / olefile can
-    still read the directory at the end of the file and every entry that lies in the head or the tail."""
-
-    def __init__(self, head: bytes, tail: bytes, size: int):
-        self.head, self.tail, self.size, self.pos = head, tail, size, 0
-        self.tail_start = size - len(tail)
-
-    def readable(self): return True
-    def seekable(self): return True
-    def tell(self): return self.pos
-
-    def seek(self, offset, whence=io.SEEK_SET):
-        self.pos = offset if whence == io.SEEK_SET else self.pos + offset if whence == io.SEEK_CUR else self.size + offset
-        self.pos = max(0, self.pos)
-        return self.pos
-
-    def readinto(self, b):
-        n = min(len(b), max(0, self.size - self.pos))
-        if n <= 0:
-            return 0
-        end = self.pos + n
-        if end <= len(self.head):
-            chunk = self.head[self.pos:end]
-        elif self.pos >= self.tail_start:
-            chunk = self.tail[self.pos - self.tail_start:end - self.tail_start]
-        else:
-            raise OSError("this part of the file was not uploaded (only head and tail are known)")
-        b[:len(chunk)] = chunk
-        self.pos += len(chunk)
-        return len(chunk)
+__all__ = ["ContainerHelper", "SparseFile"]
 
 
 class ContainerHelper:
@@ -131,7 +104,7 @@ class ContainerHelper:
         standard lzma module). Entries are never decompressed, so 7z container signatures can only test paths.
         Besides the full paths, every file extension is offered as a pseudo path "*.ext" (lower case, any folder):
         <Path>*.mxd</Path> means "some entry ends with .mxd"."""
-        from .sevenzip import SevenZipError, entries
+        from ..containers.sevenzip import SevenZipError, entries
 
         def read_from(fh, size):
             def read(offset, n):
@@ -178,11 +151,12 @@ class ContainerHelper:
                     raw = f.read(self.GZIP_READ)
             else:
                 raw = source.read(self.GZIP_READ)
-            d = zlib.decompressobj(16 + zlib.MAX_WBITS)
-            head = d.decompress(raw, want)
-        except (OSError, zlib.error) as e:
+        except OSError as e:
             self.issues.append(f"gzip: {e}")
-            head = b""
+            raw = b""
+        head, _ended = decompress_head(raw, "gzip", want)
+        if raw and not head:
+            self.issues.append("gzip: stream not readable")
         return {".": {"path": ".", "name": ".", "bytes": head, "puid": None}} if head else {}
 
     def _unpack_zip(self, source):
@@ -259,50 +233,24 @@ class ContainerHelper:
         return source.read()
 
     def zip_local_entries(self, source, want_content):
-        """Sequential reading of a ZIP through its local file headers, for ZIPs without a readable central
-        directory (truncated). Yields (path, bytes): at most CHILD_READ_CAP decompressed bytes of each entry for
-        which want_content(path) is true (stored and deflated entries), else b"". An entry cut off by the end of
-        the data yields what could be decompressed."""
+        """ZIP without a readable central directory (truncated): yields (path, bytes) from the local file headers,
+        at most CHILD_READ_CAP decompressed bytes of each entry for which want_content(path) is true, else b""
+        (s_uji.containers.zip_local_entries)."""
         try:
             data = self._all_bytes(source)
         except (OSError, ValueError):
             return
-        pos, count = 0, 0
-        while count < self.ZIP_MAX_LOCAL_ENTRIES:
-            pos = data.find(self.ZIP_LOCAL_HEADER, pos)
-            if pos < 0 or pos + 30 > len(data):
-                return
-            _, _, flags, method, _, _, _, comp_size, _, name_len, extra_len = struct.unpack(
-                "<4sHHHHHIIIHH", data[pos:pos + 30])
-            start = pos + 30 + name_len + extra_len
-            if start > len(data):
-                return
-            name = data[pos + 30:pos + 30 + name_len].decode("utf-8" if flags & 0x800 else "cp437", "replace")
-            sized = not flags & 0x08 and comp_size                 # bit 3: sizes follow in a data descriptor
-            chunk = data[start:start + comp_size] if sized else data[start:]
-            content, consumed = b"", None
-            if want_content(name) and not name.endswith("/"):
-                try:
-                    if method == 0:
-                        content = chunk[:self.CHILD_READ_CAP]
-                    elif method == 8:
-                        dec = zlib.decompressobj(-zlib.MAX_WBITS)
-                        content = dec.decompress(chunk, self.CHILD_READ_CAP)
-                        if not sized and dec.eof:
-                            consumed = len(chunk) - len(dec.unused_data)
-                except zlib.error:
-                    content = b""
-            count += 1
+        for name, content, _ended in _zip_local_entries(data, want_content, self.CHILD_READ_CAP,
+                                                        self.ZIP_MAX_LOCAL_ENTRIES):
             yield name, content
-            # next header: after the entry if its size is known, else search on
-            pos = start + comp_size if sized else start + (consumed or 1)
 
     CHILD_MAX_ENTRIES = 200                                      # TAR / TAR.GZ: members identified at most
 
-    def stream_children(self, source, ctype):
-        """Generic GZIP / TAR (no container signature matched): yields (name, head bytes[, size]). TAR, TAR.GZ/BZ2/XZ: every
-        file member; single-stream GZIP: the decompressed stream (name from the gzip header or without ".gz").
-        Reads at most CHILD_READ_CAP bytes of each."""
+    def stream_children(self, source, ctype, filename=None):
+        """Generic GZIP / BZIP2 / XZ / TAR (no container signature matched): yields (name, head bytes[, size]).
+        TAR, also compressed: every file member; a single compressed stream: its content (name from the gzip header
+        or the file name without .gz/.bz2/.xz; filename: name of the file if source is not a path). Reads at most
+        CHILD_READ_CAP bytes of each."""
         opener = io.BytesIO(source) if isinstance(source, (bytes, bytearray)) else source
         try:
             fobj = open(opener, "rb") if isinstance(opener, (str, os.PathLike)) else opener
@@ -325,38 +273,23 @@ class ContainerHelper:
                             continue
                     if n:
                         return
-            except (tarfile.TarError, EOFError, OSError, zlib.error):
+            except (tarfile.TarError, EOFError, OSError, ValueError, zlib.error, lzma.LZMAError):
                 pass
-            if ctype != "gzip":
-                return
             fobj.seek(0)
-            head = fobj.read(10)
-            if head[:2] != b"\x1f\x8b":
+            head = fobj.read(1024)
+            kind = compression_of(head)
+            if kind is None or ctype == "tar":
                 return
-            name = ""
-            if head[3] & 0x08:                                    # FNAME flag: original file name in the header
-                fobj.seek(10)
-                if head[3] & 0x04:
-                    xlen = int.from_bytes(fobj.read(2), "little")
-                    fobj.seek(xlen, 1)
-                raw = bytearray()
-                while True:
-                    b = fobj.read(1)
-                    if not b or b == b"\0" or len(raw) > 255:
-                        break
-                    raw += b
-                name = raw.decode("latin-1")
-            if not name and isinstance(opener, (str, os.PathLike)):
-                base = os.path.basename(str(opener))
-                name = base[:-3] if base.lower().endswith(".gz") and len(base) > 3 else base
+            path = os.path.basename(str(opener)) if isinstance(opener, (str, os.PathLike)) else (filename or "")
+            name = content_name(head, path, "stream")
             fobj.seek(0)
             try:
-                with gzip.GzipFile(fileobj=fobj) as gz:
-                    data = gz.read(self.CHILD_READ_CAP)
-            except (OSError, EOFError, zlib.error):
+                with open_stream(fobj, kind) as stream:
+                    data = stream.read(self.CHILD_READ_CAP)
+            except Exception:  # noqa: BLE001  (damaged stream of any kind: nothing to list)
                 return
             if data:
-                yield name or "stream", data
+                yield name, data
         finally:
             if fobj is not opener:
                 fobj.close()
@@ -364,7 +297,7 @@ class ContainerHelper:
     def _unpack_ole2_stdlib(self, source, wanted=None):
         """OLE2 streams without olefile: s_uji's own compound file reader (standard library). Same paths and content
         as _unpack_ole2; a damaged or cut file whose directory cannot be read gives no entries (issues says why)."""
-        from .compound import CompoundFile, Missing
+        from ..containers.compound import CompoundFile, Missing
 
         def reader_of(fh):
             def read(offset, n):
