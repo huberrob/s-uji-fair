@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  basic.xml: content signatures for the syntax of metadata documents (F-UJI)
+
+  JSON, JSON-LD, Linkset, CSL-JSON, RO-Crate, Turtle, N-Triples, N-Quads and the Atom entry: the formats in which
+  metadata is offered by content negotiation, typed links and signposting. F-UJI uses them to recognise documents
+  sent with a wrong or generic Content-Type (fuji_server.helper.mime_helper.identify_content_types).
+
+  Stand-alone: it does not need custom.xml. Together with custom.xml (same folder, loaded after this file) the
+  definitions of the same MIME types are merged by s-uji.
+
+  Tika MIME XML format. Note for regex values: s-uji decodes backslash escapes itself before the regex is compiled
+  (\xNN, \t, \r, \n, \\); any other escaped character loses its backslash (\s becomes s, \[ becomes [), and \x5b
+  becomes a bare [ which opens a character class. A regex escape therefore needs a double backslash: \\x5b is the
+  regex \x5b (a literal [), \\^ a literal ^. Character classes are used where possible: [ \t\r\n] for white
+  space, [{] for a brace, [.] for a full stop.
+-->
+<mime-info xmlns:tika="https://tika.apache.org/">
+
+  <mime-type type="application/json">
+    <comment>JavaScript Object Notation (JSON)</comment>
+    <acronym>JSON</acronym>
+    <description>object starting with a string key, or array of objects (generic; more specific JSON types score higher).</description>
+    <magic priority="20">
+      <match type="regex" value="(?:\xef\xbb\xbf)?[ \t\r\n]*(?:[{][ \t\r\n]*&quot;[^&quot;\r\n]*&quot;[ \t\r\n]*:|\\x5b[ \t\r\n]*[{])" offset="0"/>
+    </magic>
+    <glob pattern="*.json"/>
+  </mime-type>
+
+  <mime-type type="application/ld+json">
+    <comment>JSON for Linked Data (JSON-LD)</comment>
+    <description>JSON object, or array of objects, with an @context or @graph member in the first 8 KiB.</description>
+    <sub-class-of type="application/json"/>
+    <magic priority="45">
+      <match type="regex" value="(?:\xef\xbb\xbf)?[ \t\r\n]*[{]" offset="0">
+        <match type="regex" value="(?s)&quot;@(?:context|graph)&quot;[ \t\r\n]*:" offset="0:8192"/>
+      </match>
+      <match type="regex" value="(?:\xef\xbb\xbf)?[ \t\r\n]*\\x5b[ \t\r\n]*[{]" offset="0">
+        <match type="regex" value="(?s)&quot;@(?:context|graph)&quot;[ \t\r\n]*:" offset="0:8192"/>
+      </match>
+    </magic>
+    <glob pattern="*.jsonld"/>
+  </mime-type>
+
+  <mime-type type="application/x-ro-crate+json">
+    <comment>Research Object Crate (RO-Crate)</comment>
+    <acronym>RO-Crate</acronym>
+    <tika:link>https://w3id.org/ro/crate/</tika:link>
+    <description>JSON-LD with an @context pointing to w3id.org/ro/crate/.</description>
+    <sub-class-of type="application/ld+json"/>
+    <magic priority="55">
+      <match type="regex" value="(?s)(?:\xef\xbb\xbf)?[ \t\r\n]*[{].{0,4096}?&quot;@context&quot;[ \t\r\n]*:.{0,200}?w3id[.]org/ro/crate/" offset="0"/>
+    </magic>
+    <glob pattern="ro-crate-metadata.json"/>
+    <glob pattern="ro-crate-metadata.jsonld"/>
+  </mime-type>
+
+  <mime-type type="application/linkset+json">
+    <comment>Linkset (JSON), RFC 9264</comment>
+    <tika:link>https://www.rfc-editor.org/rfc/rfc9264</tika:link>
+    <description>JSON object whose first member is "linkset" with an array value.</description>
+    <sub-class-of type="application/json"/>
+    <magic priority="50">
+      <match type="regex" value="(?:\xef\xbb\xbf)?[ \t\r\n]*[{][ \t\r\n]*&quot;linkset&quot;[ \t\r\n]*:[ \t\r\n]*\\x5b" offset="0"/>
+    </magic>
+  </mime-type>
+
+  <mime-type type="application/vnd.citationstyles.csl+json">
+    <comment>Citation Style Language JSON (CSL-JSON)</comment>
+    <acronym>CSL-JSON</acronym>
+    <description>Array of objects with a CSL "type" value and an "id"; or a single object (as doi.org delivers it) with a CSL "type" value and "issued": {"date-parts": ...}.</description>
+    <sub-class-of type="application/json"/>
+    <magic priority="38">
+      <match type="regex" value="(?:\xef\xbb\xbf)?[ \t\r\n]*\\x5b[ \t\r\n]*[{]" offset="0">
+        <match type="regex" value="(?s)&quot;type&quot;[ \t\r\n]*:[ \t\r\n]*&quot;(?:article|article-journal|article-magazine|article-newspaper|bill|book|broadcast|chapter|classic|collection|dataset|document|entry|entry-dictionary|entry-encyclopedia|event|figure|graphic|hearing|interview|legal_case|legislation|manuscript|map|motion_picture|musical_score|pamphlet|paper-conference|patent|performance|periodical|personal_communication|post|post-weblog|regulation|report|review|review-book|software|song|speech|standard|thesis|treaty|webpage)&quot;" offset="0:8192">
+          <match type="string" value="&quot;id&quot;" offset="0:8192"/>
+        </match>
+      </match>
+      <match type="regex" value="(?:\xef\xbb\xbf)?[ \t\r\n]*[{]" offset="0">
+        <match type="regex" value="(?s)&quot;type&quot;[ \t\r\n]*:[ \t\r\n]*&quot;(?:article|article-journal|article-magazine|article-newspaper|bill|book|broadcast|chapter|classic|collection|dataset|document|entry|entry-dictionary|entry-encyclopedia|event|figure|graphic|hearing|interview|legal_case|legislation|manuscript|map|motion_picture|musical_score|pamphlet|paper-conference|patent|performance|periodical|personal_communication|post|post-weblog|regulation|report|review|review-book|software|song|speech|standard|thesis|treaty|webpage)&quot;" offset="0:8192">
+          <match type="regex" value="(?s)&quot;issued&quot;[ \t\r\n]*:[ \t\r\n]*[{][ \t\r\n]*&quot;date-parts&quot;" offset="0:8192"/>
+        </match>
+      </match>
+    </magic>
+  </mime-type>
+
+  <mime-type type="text/turtle">
+    <comment>Terse RDF Triple Language (Turtle)</comment>
+    <acronym>Turtle</acronym>
+    <description>starts (after comment lines) with @prefix / @base, with PREFIX / BASE (SPARQL style, case insensitive) followed by a statement (not a SPARQL query), or with a statement of absolute IRIs that continues with ; or ,</description>
+    <magic priority="40">
+      <match type="regex" value="(?s)(?:\xef\xbb\xbf)?(?:[ \t\r\n]|#[^\n]*[\n])*@(?:prefix|base)[ \t]" offset="0"/>
+      <match type="regex" value="(?is)(?:\xef\xbb\xbf)?(?:[ \t\r\n]|#[^\n]*[\n])*(?:(?:prefix|base)[ \t]+[^\n]*[\n](?:[ \t\r\n]|#[^\n]*[\n])*)+(?!(?:select|construct|ask|describe|insert|delete|with|load|clear|create|drop|copy|move|add)[ \t\r\n{*(?&lt;])[&lt;_\\x5b(a-z&quot;@]" offset="0"/>
+    </magic>
+    <magic priority="35">
+      <match type="regex" value="(?s)(?:\xef\xbb\xbf)?(?:[ \t\r\n]|#[^\n]*[\n])*&lt;[a-zA-Z][a-zA-Z0-9+.-]*:[^&gt;\x00-\x20]*&gt;[ \t\r\n]+(?:&lt;[a-zA-Z][a-zA-Z0-9+.-]*:[^&gt;\x00-\x20]*&gt;|a)[ \t\r\n]+(?:&lt;[^&gt;\n]*&gt;|_:[^ \t\r\n;,]+|&quot;[^&quot;\n]*&quot;[^ \t\r\n;,]*|[^ \t\r\n;,&lt;&quot;]+)[ \t\r\n]*[;,]" offset="0"/>
+    </magic>
+    <glob pattern="*.ttl"/>
+  </mime-type>
+
+  <mime-type type="application/n-triples">
+    <comment>RDF N-Triples</comment>
+    <description>first statement has three terms and ends with a full stop.</description>
+    <magic priority="40">
+      <match type="regex" value="(?s)(?:\xef\xbb\xbf)?(?:[ \t\r\n]|#[^\n]*[\n])*(?:&lt;[^&gt;\n]*&gt;|_:[^ \t\r\n]+)[ \t]+&lt;[^&gt;\n]*&gt;[ \t]+(?:&lt;[^&gt;\n]*&gt;|_:[^ \t\r\n]+|&quot;[^&quot;\n]*&quot;(?:@[A-Za-z0-9-]+|\\^\\^&lt;[^&gt;\n]*&gt;)?)[ \t]*[.]" offset="0"/>
+    </magic>
+    <glob pattern="*.nt"/>
+  </mime-type>
+
+  <mime-type type="application/n-quads">
+    <comment>RDF N-Quads</comment>
+    <description>first statement has four terms (subject, predicate, object, graph) and ends with a full stop.</description>
+    <magic priority="41">
+      <match type="regex" value="(?s)(?:\xef\xbb\xbf)?(?:[ \t\r\n]|#[^\n]*[\n])*(?:&lt;[^&gt;\n]*&gt;|_:[^ \t\r\n]+)[ \t]+&lt;[^&gt;\n]*&gt;[ \t]+(?:&lt;[^&gt;\n]*&gt;|_:[^ \t\r\n]+|&quot;[^&quot;\n]*&quot;(?:@[A-Za-z0-9-]+|\\^\\^&lt;[^&gt;\n]*&gt;)?)[ \t]+(?:&lt;[^&gt;\n]*&gt;|_:[^ \t\r\n]+)[ \t]*[.]" offset="0"/>
+    </magic>
+    <glob pattern="*.nq"/>
+  </mime-type>
+
+  <mime-type type="application/atom+xml">
+    <comment>Atom Syndication Format</comment>
+    <description>Atom entry document (e.g. an OAI-ORE resource map); Tika knows the Atom feed only.</description>
+    <root-XML localName="entry" namespaceURI="http://www.w3.org/2005/Atom"/>
+  </mime-type>
+
+</mime-info>
