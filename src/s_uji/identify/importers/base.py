@@ -5,7 +5,7 @@ import re
 from collections import Counter
 from ..index import AnchorIndex
 from ..pattern import Score
-from ...util import Mime, Util
+from ...util import LazyRegex, Mime, Util
 
 
 class SignatureImporter:
@@ -88,7 +88,7 @@ class SignatureImporter:
             hint = anchor if hint is None else hint
         else:
             _, pattern, extent, flags = anchor
-            a_type, rx = "regex", Util.compile_regex(pattern, flags)
+            a_type, rx = "regex", Util.compile_lazy(pattern, flags)
             bits = Score.regex_bits(pattern) if anchor_bits is None else anchor_bits
             hint = b"" if hint is None else hint
             if len(hint) < 2:                                  # no usable prefix: first byte (set)
@@ -99,11 +99,11 @@ class SignatureImporter:
         fragments = []
         if left:
             fragments.append({"source": "left", "pattern": left[0], "min": left[1], "max": left[2],
-                              "rx": re.compile(b"(?:" + left[0] + b")\\Z", re.DOTALL), "score": left[3],
+                              "rx": LazyRegex(b"(?:" + left[0] + b")\\Z", re.DOTALL), "score": left[3],
                               "groups": self._compile_groups(left[4]) if len(left) > 4 else None})
         if right:
             fragments.append({"source": "right", "pattern": right[0], "min": right[1], "max": right[2],
-                              "rx": re.compile(right[0], re.DOTALL), "score": right[3],
+                              "rx": LazyRegex(right[0], re.DOTALL), "score": right[3],
                               "groups": self._compile_groups(right[4]) if len(right) > 4 else None})
         return {"id": f"{sig_id}_{key}", "pos": pos, "signature_id": sig_id, "reference": reference,
                 "block_hint": block_hint,
@@ -118,7 +118,7 @@ class SignatureImporter:
     def _compile_groups(groups):
         """Fragment chain for SequenceMatcher._chain: each body becomes a zero-width lookahead that captures it, so
         finditer() reports every position where the body matches (overlapping matches included)."""
-        return [[(lo, hi, Util.compile_regex(b"(?=(" + body + b"))", re.DOTALL), bmax)
+        return [[(lo, hi, Util.compile_lazy(b"(?=(" + body + b"))", re.DOTALL), bmax)
                  for lo, hi, body, bmax in alts] for alts in groups]
 
     @staticmethod

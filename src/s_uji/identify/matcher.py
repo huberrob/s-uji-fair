@@ -1,6 +1,7 @@
 """FileMatcher: loads all importers into one index; stages, priority, fallbacks, public API."""
 from __future__ import annotations
 
+import copy
 import io
 import lzma
 import os
@@ -10,6 +11,7 @@ import re
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import zipfile
 import zlib
@@ -29,6 +31,24 @@ def code_stamp():
     """Size and modification time of all modules of the package (s_uji and its sub packages): part of the cache key."""
     folder = Path(__file__).parent.parent
     return tuple((p.name, p.stat().st_size, p.stat().st_mtime_ns) for p in sorted(folder.rglob("*.py")))
+
+
+# Taken once, when the package is imported: it describes the code that is running. Taken later, a file edited in the
+# meantime would give the stamp of code that is not loaded, and a cache written under it would be trusted wrongly.
+CODE_STAMP = code_stamp()
+
+# FileMatcher.cached(): matchers loaded in this process, {argument key: (cache key, matcher)}
+_LOADED = {}
+_LOADED_LOCK = threading.Lock()
+
+
+def _path_key(p):
+    """Hashable form of a path argument (None, str, PathLike or a list/tuple of them)."""
+    if p is None:
+        return None
+    if isinstance(p, (list, tuple)):
+        return tuple(_path_key(x) for x in p)
+    return os.path.abspath(os.fspath(p))
 
 
 class FileMatcher:
@@ -155,18 +175,43 @@ class FileMatcher:
                     f["category"] = [top]
                     break
 
-    CACHE_VERSION = 3                 # raise when the pickled state changes without a change of this file
+    CACHE_VERSION = 4                 # raise when the pickled state changes without a change of this file
 
     @classmethod
     def cached(cls, droid_path=None, container_path=None, tika_path=None, sources=None, cache_path=None,
-               signatures=None):
-        """Like FileMatcher(...), but the parsed signatures and the index are kept in a pickle file: loading drops from
-        parsing the XML (about 0.5 - 1.8 s) to unpickling (about 0.1 - 0.2 s). The cache is used only if the signature
-        files and this program file are unchanged (size + modification time) and the Python version is the same;
-        otherwise it is rebuilt. A cache that cannot be read or written is ignored. Only open caches you wrote yourself
-        (pickle). Settings made on the instance are NOT cached; set them after loading.
+               signatures=None, recheck=False):
+        """Like FileMatcher(...), but loaded only once per process and kept in a pickle file between processes.
+
+        In this process: the first call with given arguments loads the matcher, every further call with the same
+        arguments returns a copy of it at once (microseconds). Each call gets a matcher of its own: settings
+        (MAX_SCAN, ...), slow_checks and the state of the sequence checking are not shared; signatures and index are
+        shared and only read. recheck=True looks at the signature files again and reloads if they changed (for a long
+        running process whose signature folder is updated).
+        Between processes: the parsed signatures and the index are kept in a pickle file; loading drops from parsing
+        the XML (about 0.5 - 1.8 s) to unpickling (about 0.1 s; signature regexes are compiled on first use). The
+        cache is used only if the signature files and the program files are unchanged (size + modification time) and
+        the Python version is the same; otherwise it is rebuilt. A cache that cannot be read or written is ignored.
+        Only open caches you wrote yourself (pickle). Settings made on the instance are NOT cached; set them after
+        loading.
         cache_path: default = "<repository>/cache/<sources>.s_uji.cache (see Util.cache_dir)" (all.s_uji.cache for sources=None,
         else the names joined with _); with explicit file paths: next to the first signature file."""
+        try:
+            root = Util.signature_root(signatures)        # also follows Util.SIGNATURES_DIR / S_UJI_SIGNATURES
+        except FileNotFoundError:
+            root = None
+        args = (cls, _path_key(droid_path), _path_key(container_path), _path_key(tika_path),
+                None if sources is None else tuple(sources), _path_key(cache_path), root)
+        with _LOADED_LOCK:                                 # threads that start together load only once
+            loaded = _LOADED.get(args)
+            if loaded is None or recheck:
+                loaded = _LOADED[args] = cls._load_cached(droid_path, container_path, tika_path, sources, cache_path,
+                                                          signatures, loaded)
+        return loaded[1]._clone()
+
+    @classmethod
+    def _load_cached(cls, droid_path, container_path, tika_path, sources, cache_path, signatures, loaded=None):
+        """(cache key, matcher) from the pickle file, or built and written to it. loaded: what this process has
+        already; it is kept if its key is still valid."""
         all_sources = sources is None
         default_layout = signatures is not None or not (droid_path or container_path or tika_path)
         sources, droid_path, container_path, mime_sets = cls.resolve_paths(droid_path, container_path, tika_path,
@@ -186,9 +231,11 @@ class FileMatcher:
             return (os.path.abspath(f), st.st_size, st.st_mtime_ns)
 
         try:
-            key = (cls.CACHE_VERSION, sys.version_info[:3], sources, code_stamp(), *map(stamp, paths))
+            key = (cls.CACHE_VERSION, sys.version_info[:3], sources, CODE_STAMP, *map(stamp, paths))
         except OSError:
-            return cls(droid_path, container_path, tika_path, sources, signatures)
+            return None, cls(droid_path, container_path, tika_path, sources, signatures)._warm()
+        if loaded is not None and loaded[0] == key:
+            return loaded
         if not cache_path:
             cache_path = (os.path.join(Util.cache_dir(signatures), tag + ".s_uji.cache")
                           if default_layout else f"{paths[0]}.{tag}.s_uji.cache")
@@ -198,7 +245,7 @@ class FileMatcher:
                     state = pickle.load(f)
                     fm = cls.__new__(cls)
                     fm.__dict__.update(state)
-                    return fm
+                    return key, fm._warm()
         except Exception:                                  # missing, older, damaged or incompatible cache
             pass
         fm = cls(droid_path, container_path, tika_path, sources, signatures)
@@ -215,6 +262,27 @@ class FileMatcher:
             os.replace(tmp, cache_path)                     # atomic: parallel starts never see half a file
         except Exception:
             pass
+        return key, fm._warm()
+
+    def _warm(self):
+        """Fill the lazy caches once on the matcher that cached() keeps, so that its copies share them instead of
+        each building its own (not pickled: done after loading)."""
+        self._extents = self.extents()
+        self._always_by_score()
+        self.__dict__.setdefault("_ext_sets", {})
+        self.container_helper.content_extents()
+        return self
+
+    def _clone(self):
+        """A matcher of its own over the same signatures, formats and index (shared; only read once loaded): what
+        changes while files are checked, or what a caller may set, is new."""
+        fm = copy.copy(self)
+        s, ch = self.sequences, self.container_helper
+        fm.sequences = SequenceMatcher(s.max_scan, s.max_anchor_tries, s.max_left_window, s.max_fragment_scan)
+        fm.container_helper = ContainerHelper(fm.sequences, self.container_signatures, self.container_index,
+                                              ch.ole2_strict)
+        fm.container_helper._extents, fm.container_helper._extents_for = ch._extents, ch._extents_for
+        fm.slow_checks, fm.read_errors = [], {}
         return fm
 
     # Settings of the sequence checking (accessible through the matcher)

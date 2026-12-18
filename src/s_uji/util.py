@@ -15,6 +15,47 @@ class Unsupported(Exception):
     """Signature/pattern cannot be represented; it is skipped and counted in the report."""
 
 
+def _lazy_regex(pattern, flags, compiler):
+    """Unpickling of a LazyRegex: pattern and flags only, compiled on first use."""
+    rx = LazyRegex.__new__(LazyRegex)
+    rx.pattern, rx.flags, rx._compiler = pattern, flags, compiler
+    return rx
+
+
+class LazyRegex:
+    """A compiled regex that pickles as (pattern, flags) and compiles again only when it is first used.
+
+    A pickled re.Pattern is recompiled while unpickling: with a few thousand signature regexes that was most of the
+    time FileMatcher.cached() needed to load its cache, although a run checks only a small part of them. Built from
+    a pattern, the regex is compiled at once (an invalid one raises as before). After unpickling, the first access to
+    match / search / finditer / ... compiles it; from then on these are the bound methods of the compiled pattern,
+    stored on the instance, so a call costs the same as on the re.Pattern itself."""
+
+    _BOUND = ("match", "search", "finditer", "fullmatch", "findall", "sub", "split")
+
+    def __init__(self, pattern, flags=0, compiler=re.compile):
+        self.pattern, self.flags, self._compiler = pattern, flags, compiler
+        self._bind(compiler(pattern, flags))
+
+    def _bind(self, rx):
+        d = self.__dict__
+        d["_rx"] = rx
+        for name in self._BOUND:
+            d[name] = getattr(rx, name)
+
+    def __getattr__(self, name):              # only for attributes that are not set yet: compile, then look again
+        if name.startswith("__") or name in ("pattern", "flags", "_compiler", "_rx"):
+            raise AttributeError(name)
+        self._bind(self._compiler(self.pattern, self.flags))
+        return getattr(self._rx, name) if name not in self._BOUND else self.__dict__[name]
+
+    def __reduce__(self):
+        return _lazy_regex, (self.pattern, self.flags, self._compiler)
+
+    def __repr__(self):
+        return f"LazyRegex({self.pattern!r}, {self.flags})"
+
+
 class Util:
     """Small helpers shared by several classes."""
 
@@ -140,6 +181,11 @@ class Util:
                 except Exception:
                     pass
             raise Unsupported(f"regex cannot be compiled: {e}")
+
+    @staticmethod
+    def compile_lazy(rx: bytes, flags=0):
+        """Like compile_regex (same errors), but as a LazyRegex: a pickled cache does not compile it again on load."""
+        return LazyRegex(rx, flags, Util.compile_regex)
 
 
 # =============================================================================
