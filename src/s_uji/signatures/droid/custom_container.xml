@@ -1,0 +1,692 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Own container signatures in the DROID container format (same structure as container-signature-<date>.xml).
+  Put this file into signatures/droid/ : s_uji loads every "custom*container*.xml" there IN ADDITION to the
+  newest container-signature-*.xml. Use Ids >= 90000 so that they never collide with PRONOM Ids.
+  Container formats that are not in the DROID signature file get their name from <Description>. Formats without a
+  PUID are mapped to a MIME type (Puid="application/..."), which becomes their identifier; there are no placeholders.
+-->
+<ContainerSignatureMapping schemaVersion="1.0" signatureVersion="1">
+  <ContainerSignatures>
+
+    <!-- BagIt (RFC 8493), serialised as ZIP with the bag content at the ROOT of the archive:
+         bagit.txt consists of exactly two lines "BagIt-Version: M.N" and "Tag-File-Character-Encoding: ENCODING".
+         A ZIP that wraps the bag in a top level folder (<bag>/bagit.txt) is NOT found: DROID container
+         signatures compare the full path and have no wildcards. -->
+    <ContainerSignature Id="90001" ContainerType="ZIP">
+      <Description>BagIt Bag (ZIP, bag at the archive root)</Description>
+      <Files>
+        <File>
+          <Path>bagit.txt</Path>
+          <BinarySignatures>
+            <InternalSignatureCollection>
+              <InternalSignature ID="90001">
+                <ByteSequence Reference="BOFoffset">
+                  <SubSequence Position="1" SubSeqMinOffset="0" SubSeqMaxOffset="0">
+                    <Sequence>'BagIt-Version: '</Sequence>
+                  </SubSequence>
+                </ByteSequence>
+              </InternalSignature>
+            </InternalSignatureCollection>
+          </BinarySignatures>
+        </File>
+      </Files>
+    </ContainerSignature>
+
+    <!-- WACZ (Web Archive Collection Zipped, https://specs.webrecorder.net/wacz/): ZIP with datapackage.json in the
+         root and pages/pages.jsonl. PRONOM has this format as fmt/1840 (since V125), so the PUID is the same: with an
+         older DROID signature file the name comes from <Description>. datapackage.json alone is not enough,
+         plain Frictionless data packages have it too. -->
+    <ContainerSignature Id="90002" ContainerType="ZIP">
+      <Description>Web Archive Collection Zipped (WACZ)</Description>
+      <Files>
+        <File>
+          <Path>datapackage.json</Path>
+        </File>
+        <File>
+          <Path>pages/pages.jsonl</Path>
+        </File>
+      </Files>
+    </ContainerSignature>
+
+    <!-- REFI-QDA project exchange (.qdpx, https://www.qdasoftware.org): ZIP with project.qde (XML, namespace
+         urn:QDA-XML:project:1.0) in the root and a folder "sources". -->
+    <ContainerSignature Id="90003" ContainerType="ZIP">
+      <Description>REFI-QDA Project (QDPX)</Description>
+      <Files>
+        <File>
+          <Path>project.qde</Path>
+          <BinarySignatures>
+            <InternalSignatureCollection>
+              <InternalSignature ID="90003">
+                <ByteSequence Reference="BOFoffset">
+                  <SubSequence Position="1" SubSeqMinOffset="0" SubSeqMaxOffset="2048">
+                    <Sequence>'urn:QDA-XML:project:1.0'</Sequence>
+                  </SubSequence>
+                </ByteSequence>
+              </InternalSignature>
+            </InternalSignatureCollection>
+          </BinarySignatures>
+        </File>
+      </Files>
+    </ContainerSignature>
+
+    <!-- Apple iWork 2013+ (Numbers, Pages, Keynote; .numbers/.pages/.key): ZIP with Metadata/Properties.plist and
+         Index/Document.iwa. The three applications use the SAME structure; telling them apart needs the Snappy +
+         Protocol-Buffers content of the .iwa files (not possible with container signatures), so this is the
+         shared PRONOM format fmt/1441 "Apple iWork Document 14". PRONOM also adds a byte sequence in
+         Document.iwa (BOF 0-200), only the two paths are used here because the exact entry of that sequence is not documented. -->
+    <ContainerSignature Id="90004" ContainerType="ZIP">
+      <Description>Apple iWork Document 14 (Numbers, Pages, Keynote)</Description>
+      <Files>
+        <File>
+          <Path>Metadata/Properties.plist</Path>
+        </File>
+        <File>
+          <Path>Index/Document.iwa</Path>
+        </File>
+      </Files>
+    </ContainerSignature>
+
+    <!-- ATLAS.ti project bundle (.atlasti, ATLAS.ti 9 and later; checked with a Windows bundle, version 26.2): ZIP with the
+         project file project.aprx in the root (UTF-8 BOM, XML declaration, root element <storedHU> in the namespace
+         http://www.atlasti.com/hu/desktop/ns2015), the documents in contents/cnt_<guid>_<size>/ and wordlists/.
+         Only project.aprx is used: the other paths have changing names and container signatures have no wildcards.
+         The older ATLAS.ti 7/8 copy bundle (.atlcb) is NOT covered, its layout is not known. -->
+    <ContainerSignature Id="90005" ContainerType="ZIP">
+      <Description>ATLAS.ti Project Bundle (ATLASTI)</Description>
+      <Files>
+        <File>
+          <Path>project.aprx</Path>
+          <BinarySignatures>
+            <InternalSignatureCollection>
+              <InternalSignature ID="90005">
+                <ByteSequence Reference="BOFoffset">
+                  <SubSequence Position="1" SubSeqMinOffset="0" SubSeqMaxOffset="100">
+                    <Sequence>'&lt;storedHU'</Sequence>
+                  </SubSequence>
+                  <SubSequence Position="2" SubSeqMinOffset="0" SubSeqMaxOffset="1000">
+                    <Sequence>'www.atlasti.com/hu/'</Sequence>
+                  </SubSequence>
+                </ByteSequence>
+              </InternalSignature>
+            </InternalSignatureCollection>
+          </BinarySignatures>
+        </File>
+      </Files>
+    </ContainerSignature>
+
+    <!-- BAM (Binary Alignment Map, SAM spec section 4): a BGZF file (gzip with extra field BC), whose decompressed
+         stream starts with "BAM" 0x01. GZIP is not a container type of the DROID schema: s_uji opens the
+         gzip stream and offers its first decompressed bytes as the single entry "." (Path "."). Other BGZF files
+         (vcf.gz, bed.gz, ...) have the same outer structure and are NOT matched, because their content differs. -->
+    <ContainerSignature Id="90010" ContainerType="GZIP">
+      <Description>BAM (Binary Alignment Map, BGZF)</Description>
+      <Files>
+        <File>
+          <Path>.</Path>
+          <BinarySignatures>
+            <InternalSignatureCollection>
+              <InternalSignature ID="90010">
+                <ByteSequence Reference="BOFoffset">
+                  <SubSequence Position="1" SubSeqMinOffset="0" SubSeqMaxOffset="0">
+                    <Sequence>'BAM'01</Sequence>
+                  </SubSequence>
+                </ByteSequence>
+              </InternalSignature>
+            </InternalSignatureCollection>
+          </BinarySignatures>
+        </File>
+      </Files>
+    </ContainerSignature>
+
+    <!-- RDS (saveRDS, gzip compressed by default): the decompressed stream is an R serialisation in XDR format:
+         format letter + 0A, then the version: "X" (XDR, version 2/3 as 32 bit big endian integer), "B" (native binary, little endian) or "A" (ASCII, version as decimal line). RData files (save()) start with "RDX3" and
+         are PRONOM fmt/1198/1199, not this. Uncompressed and bzip2/xz compressed RDS are not covered. -->
+    <ContainerSignature Id="90011" ContainerType="GZIP">
+      <Description>R serialisation, single object (RDS, gzip)</Description>
+      <Files>
+        <File>
+          <Path>.</Path>
+          <BinarySignatures>
+            <InternalSignatureCollection>
+              <InternalSignature ID="90011">
+                <ByteSequence Reference="BOFoffset">
+                  <SubSequence Position="1" SubSeqMinOffset="0" SubSeqMaxOffset="0">
+                    <Sequence>'X'0A000000(02|03)</Sequence>
+                  </SubSequence>
+                </ByteSequence>
+              </InternalSignature>
+              <InternalSignature ID="90012">
+                <ByteSequence Reference="BOFoffset">
+                  <SubSequence Position="1" SubSeqMinOffset="0" SubSeqMaxOffset="0">
+                    <Sequence>'B'0A(02|03)000000</Sequence>
+                  </SubSequence>
+                </ByteSequence>
+              </InternalSignature>
+              <InternalSignature ID="90013">
+                <ByteSequence Reference="BOFoffset">
+                  <SubSequence Position="1" SubSeqMinOffset="0" SubSeqMaxOffset="0">
+                    <Sequence>'A'0A(32|33)0A</Sequence>
+                  </SubSequence>
+                </ByteSequence>
+              </InternalSignature>
+            </InternalSignatureCollection>
+          </BinarySignatures>
+        </File>
+      </Files>
+    </ContainerSignature>
+
+    <!-- MedCalc data file (.mc1): ZIP with the fixed parts data.bin, info.bin, variables.bin, properties.bin and
+         saveditems.bin (the zip comment is empty, the parts are binary). All 13 samples have exactly these 8 entries
+         (plus notes.bin, udraw.bin, select.bin). -->
+    <ContainerSignature Id="90020" ContainerType="ZIP">
+      <Description>MedCalc Data File</Description>
+      <Files>
+        <File><Path>data.bin</Path></File>
+        <File><Path>info.bin</Path></File>
+        <File><Path>variables.bin</Path></File>
+        <File><Path>properties.bin</Path></File>
+        <File><Path>saveditems.bin</Path></File>
+      </Files>
+    </ContainerSignature>
+
+    <!-- Digital Cinema Package (DCP), Interop flavour, ZIP of the DCP folder with the package at the ROOT of the archive:
+         ASSETMAP and VOLINDEX (no file extension) in the Interop namespaces www.digicine.com/PROTO-ASDCP-AM-20040311 and
+         ...-VL-20040311. A ZIP that wraps the DCP in a top level folder is NOT found (container signatures compare full
+         paths and have no wildcards). The PKL/CPL/MXF file names are free, so they cannot be part of the signature. -->
+    <ContainerSignature Id="90030" ContainerType="ZIP">
+      <Description>Digital Cinema Package (DCP)</Description>
+      <Files>
+        <File>
+          <Path>ASSETMAP</Path>
+          <BinarySignatures>
+            <InternalSignatureCollection>
+              <InternalSignature ID="90030">
+                <ByteSequence Reference="BOFoffset">
+                  <SubSequence Position="1" SubSeqMinOffset="0" SubSeqMaxOffset="4096">
+                    <Sequence>'PROTO-ASDCP-AM-20040311'</Sequence>
+                  </SubSequence>
+                </ByteSequence>
+              </InternalSignature>
+            </InternalSignatureCollection>
+          </BinarySignatures>
+        </File>
+        <File>
+          <Path>VOLINDEX</Path>
+          <BinarySignatures>
+            <InternalSignatureCollection>
+              <InternalSignature ID="90031">
+                <ByteSequence Reference="BOFoffset">
+                  <SubSequence Position="1" SubSeqMinOffset="0" SubSeqMaxOffset="4096">
+                    <Sequence>'PROTO-ASDCP-VL-20040311'</Sequence>
+                  </SubSequence>
+                </ByteSequence>
+              </InternalSignature>
+            </InternalSignatureCollection>
+          </BinarySignatures>
+        </File>
+      </Files>
+    </ContainerSignature>
+
+    <!-- Digital Cinema Package (DCP), SMPTE flavour (ST 429-2 / 429-9), ZIP with ASSETMAP.xml and VOLINDEX.xml at the
+         ROOT. NOTE: IMF packages (SMPTE ST 2067-2) use the same asset map schema (http://www.smpte-ra.org/schemas/429-9/2007/AM),
+         so an IMF package zipped the same way is reported as DCP too. -->
+    <ContainerSignature Id="90032" ContainerType="ZIP">
+      <Description>Digital Cinema Package (DCP)</Description>
+      <Files>
+        <File>
+          <Path>ASSETMAP.xml</Path>
+          <BinarySignatures>
+            <InternalSignatureCollection>
+              <InternalSignature ID="90032">
+                <ByteSequence Reference="BOFoffset">
+                  <SubSequence Position="1" SubSeqMinOffset="0" SubSeqMaxOffset="4096">
+                    <Sequence>'schemas/429-9/2007/AM'</Sequence>
+                  </SubSequence>
+                </ByteSequence>
+              </InternalSignature>
+            </InternalSignatureCollection>
+          </BinarySignatures>
+        </File>
+        <File>
+          <Path>VOLINDEX.xml</Path>
+          <BinarySignatures>
+            <InternalSignatureCollection>
+              <InternalSignature ID="90033">
+                <ByteSequence Reference="BOFoffset">
+                  <SubSequence Position="1" SubSeqMinOffset="0" SubSeqMaxOffset="4096">
+                    <Sequence>'schemas/429-9/2007/AM'</Sequence>
+                  </SubSequence>
+                </ByteSequence>
+              </InternalSignature>
+            </InternalSignatureCollection>
+          </BinarySignatures>
+        </File>
+      </Files>
+    </ContainerSignature>
+
+    <!-- Cinderella construction file (.cdy): gzip stream (Java GZIPOutputStream) of machine generated CindyScript
+         text; the decompressed text starts with the comment line "//Cindy-" plus version and build, e.g.
+         "//Cindy-2.0-beta build 590 (2006/01/02 19:14)", followed by "Geometry:=Euclidean;" -->
+    <ContainerSignature Id="90040" ContainerType="GZIP">
+      <Description>Cinderella construction file (CindyScript, gzip)</Description>
+      <Files>
+        <File>
+          <Path>.</Path>
+          <BinarySignatures>
+            <InternalSignatureCollection>
+              <InternalSignature ID="90040">
+                <ByteSequence Reference="BOFoffset">
+                  <SubSequence Position="1" SubSeqMinOffset="0" SubSeqMaxOffset="0">
+                    <Sequence>'//Cindy-'</Sequence>
+                  </SubSequence>
+                </ByteSequence>
+              </InternalSignature>
+            </InternalSignatureCollection>
+          </BinarySignatures>
+        </File>
+      </Files>
+    </ContainerSignature>
+
+    <!-- KSpread document (.ksp, KOffice/Calligra Sheets old format): gzip compressed tar archive with maindoc.xml, whose root
+         element is <spreadsheet mime="application/x-kspread">. maindoc.xml is the first tar member in simple documents
+         and comes after embedded parts (Table1/part0.xml ...) in documents with charts or drawings, therefore the
+         string is searched in the first 16000 decompressed bytes. -->
+    <ContainerSignature Id="90050" ContainerType="GZIP">
+      <Description>KSpread spreadsheet (tar.gz)</Description>
+      <Files>
+        <File>
+          <Path>.</Path>
+          <BinarySignatures>
+            <InternalSignatureCollection>
+              <InternalSignature ID="90050">
+                <ByteSequence Reference="BOFoffset">
+                  <SubSequence Position="1" SubSeqMinOffset="0" SubSeqMaxOffset="16000">
+                    <Sequence>'mime="application/x-kspread"'</Sequence>
+                  </SubSequence>
+                </ByteSequence>
+              </InternalSignature>
+            </InternalSignatureCollection>
+          </BinarySignatures>
+        </File>
+      </Files>
+    </ContainerSignature>
+
+    <!-- BCF 2.x (binary VCF, https://samtools.github.io/hts-specs/BCFv2_qref.pdf): a BGZF file whose decompressed stream
+         starts with "BCF" followed by the major version 2 and minor version 1 or 2. As for BAM, s_uji offers the first
+         decompressed bytes as the entry ".". -->
+    <ContainerSignature Id="90060" ContainerType="GZIP">
+      <Description>BCF 2.x (Binary Variant Call Format, BGZF)</Description>
+      <Files>
+        <File>
+          <Path>.</Path>
+          <BinarySignatures>
+            <InternalSignatureCollection>
+              <InternalSignature ID="90060">
+                <ByteSequence Reference="BOFoffset">
+                  <SubSequence Position="1" SubSeqMinOffset="0" SubSeqMaxOffset="0">
+                    <Sequence>'BCF'02[01:02]</Sequence>
+                  </SubSequence>
+                </ByteSequence>
+              </InternalSignature>
+            </InternalSignatureCollection>
+          </BinarySignatures>
+        </File>
+      </Files>
+    </ContainerSignature>
+
+    <!-- COMBINE Archive (OMEX, https://combinearchive.org): ZIP with manifest.xml in the root, whose root element is in the
+         namespace http://identifiers.org/combine.specifications/omex-manifest -->
+    <ContainerSignature Id="90070" ContainerType="ZIP">
+      <Description>COMBINE Archive (OMEX)</Description>
+      <Files>
+        <File>
+          <Path>manifest.xml</Path>
+          <BinarySignatures>
+            <InternalSignatureCollection>
+              <InternalSignature ID="90070">
+                <ByteSequence Reference="BOFoffset">
+                  <SubSequence Position="1" SubSeqMinOffset="0" SubSeqMaxOffset="1024">
+                    <Sequence>'combine.specifications/omex-manifest'</Sequence>
+                  </SubSequence>
+                </ByteSequence>
+              </InternalSignature>
+            </InternalSignatureCollection>
+          </BinarySignatures>
+        </File>
+      </Files>
+    </ContainerSignature>
+
+    <!-- tabix index (TBI, https://samtools.github.io/hts-specs/tabix.pdf): BGZF file whose decompressed stream starts with "TBI" 0x01 -->
+    <ContainerSignature Id="90061" ContainerType="GZIP">
+      <Description>tabix index (TBI, BGZF)</Description>
+      <Files>
+        <File>
+          <Path>.</Path>
+          <BinarySignatures>
+            <InternalSignatureCollection>
+              <InternalSignature ID="90061">
+                <ByteSequence Reference="BOFoffset">
+                  <SubSequence Position="1" SubSeqMinOffset="0" SubSeqMaxOffset="0">
+                    <Sequence>'TBI'01</Sequence>
+                  </SubSequence>
+                </ByteSequence>
+              </InternalSignature>
+            </InternalSignatureCollection>
+          </BinarySignatures>
+        </File>
+      </Files>
+    </ContainerSignature>
+
+    <!-- coordinate-sorted index (CSI, BGZF): BGZF file whose decompressed stream starts with the magic 'CSI'01 -->
+    <ContainerSignature Id="90062" ContainerType="GZIP">
+      <Description>coordinate-sorted index (CSI, BGZF)</Description>
+      <Files>
+        <File>
+          <Path>.</Path>
+          <BinarySignatures>
+            <InternalSignatureCollection>
+              <InternalSignature ID="90062">
+                <ByteSequence Reference="BOFoffset">
+                  <SubSequence Position="1" SubSeqMinOffset="0" SubSeqMaxOffset="0">
+                    <Sequence>'CSI'01</Sequence>
+                  </SubSequence>
+                </ByteSequence>
+              </InternalSignature>
+            </InternalSignatureCollection>
+          </BinarySignatures>
+        </File>
+      </Files>
+    </ContainerSignature>
+
+    <!-- BCF 1 (BGZF): BGZF file whose decompressed stream starts with the magic 'BCF'04 -->
+    <ContainerSignature Id="90063" ContainerType="GZIP">
+      <Description>BCF 1 (BGZF)</Description>
+      <Files>
+        <File>
+          <Path>.</Path>
+          <BinarySignatures>
+            <InternalSignatureCollection>
+              <InternalSignature ID="90063">
+                <ByteSequence Reference="BOFoffset">
+                  <SubSequence Position="1" SubSeqMinOffset="0" SubSeqMaxOffset="0">
+                    <Sequence>'BCF'04</Sequence>
+                  </SubSequence>
+                </ByteSequence>
+              </InternalSignature>
+            </InternalSignatureCollection>
+          </BinarySignatures>
+        </File>
+      </Files>
+    </ContainerSignature>
+
+    <!-- PacBio BAM (https://pacbiofileformats.readthedocs.io/): BGZF file whose decompressed BAM header starts with BAM 0x01
+         and whose @HD line carries the tag pb:x.y.z -->
+    <ContainerSignature Id="90064" ContainerType="GZIP">
+      <Description>PacBio BAM (BGZF)</Description>
+      <Files>
+        <File>
+          <Path>.</Path>
+          <BinarySignatures>
+            <InternalSignatureCollection>
+              <InternalSignature ID="90064">
+                <ByteSequence Reference="BOFoffset">
+                  <SubSequence Position="1" SubSeqMinOffset="0" SubSeqMaxOffset="0">
+                    <Sequence>'BAM'01{4}'@HD'09'VN:'</Sequence>
+                  </SubSequence>
+                  <SubSequence Position="2" SubSeqMinOffset="0" SubSeqMaxOffset="60">
+                    <Sequence>09'pb:'</Sequence>
+                  </SubSequence>
+                </ByteSequence>
+              </InternalSignature>
+            </InternalSignatureCollection>
+          </BinarySignatures>
+        </File>
+      </Files>
+    </ContainerSignature>
+
+    <!-- proBAM (proBAM Specification v1.0.0, 2017/2018): a BAM file whose header text has, as the first @CO line, the
+         annotation line "@CO AS:<source> VN:<version>" that proBAM makes mandatory. After the BAM magic, any @HD, @SQ,
+         @PG and @RG lines (a genome has up to a few hundred @SQ lines) can come before it. The sample is a BAM file
+         written after the specification, not an original. -->
+    <ContainerSignature Id="90068" ContainerType="GZIP">
+      <Description>proBAM (BGZF)</Description>
+      <Files>
+        <File>
+          <Path>.</Path>
+          <BinarySignatures>
+            <InternalSignatureCollection>
+              <InternalSignature ID="90068">
+                <ByteSequence Reference="BOFoffset">
+                  <SubSequence Position="1" SubSeqMinOffset="0" SubSeqMaxOffset="0">
+                    <Sequence>'BAM'01{4}'@HD'09'VN:'</Sequence>
+                  </SubSequence>
+                  <SubSequence Position="2" SubSeqMinOffset="0" SubSeqMaxOffset="30000">
+                    <Sequence>0A'@CO'09'AS:'</Sequence>
+                  </SubSequence>
+                  <SubSequence Position="3" SubSeqMinOffset="0" SubSeqMaxOffset="200">
+                    <Sequence>09'VN:'</Sequence>
+                  </SubSequence>
+                </ByteSequence>
+              </InternalSignature>
+            </InternalSignatureCollection>
+          </BinarySignatures>
+        </File>
+      </Files>
+    </ContainerSignature>
+
+    <!-- proBAM as written by the proBAM tools of the Zhang lab (proteogenomics.zhang-lab.org; checked with ALL.bam and
+         ALL_variants.bam): no @CO AS: line, instead the last header line is "@PG ID:proBAM". Same format as 90068. -->
+    <ContainerSignature Id="90069" ContainerType="GZIP">
+      <Description>proBAM (BGZF, @PG ID:proBAM)</Description>
+      <Files>
+        <File>
+          <Path>.</Path>
+          <BinarySignatures>
+            <InternalSignatureCollection>
+              <InternalSignature ID="90069">
+                <ByteSequence Reference="BOFoffset">
+                  <SubSequence Position="1" SubSeqMinOffset="0" SubSeqMaxOffset="0">
+                    <Sequence>'BAM'01{4}'@HD'09'VN:'</Sequence>
+                  </SubSequence>
+                  <SubSequence Position="2" SubSeqMinOffset="0" SubSeqMaxOffset="30000">
+                    <Sequence>0A'@PG'09'ID:proBAM'(09|0A)</Sequence>
+                  </SubSequence>
+                </ByteSequence>
+              </InternalSignature>
+            </InternalSignatureCollection>
+          </BinarySignatures>
+        </File>
+      </Files>
+    </ContainerSignature>
+
+    <!-- ArcGIS Pro project (.aprx, ArcGIS Pro 3.x; checked with a project saved by Pro 3.1): ZIP with DocumentInfo.xml
+         (root element CIMDocumentInfo) and GISProject.json (JSON object of "type": "CIMGISProject") in the root,
+         plus Layers/, Metadata/ and layout/. The ArcGIS Pro project template (.aptx) and the pagefile (.pagx) use the
+         same CIM files and are not told apart. The legacy ArcMap formats (.mxd) are OLE2, see PRONOM fmt/916. -->
+    <ContainerSignature Id="90065" ContainerType="ZIP">
+      <Description>ArcGIS Pro Project (APRX)</Description>
+      <Files>
+        <File>
+          <Path>DocumentInfo.xml</Path>
+          <BinarySignatures>
+            <InternalSignatureCollection>
+              <InternalSignature ID="90065">
+                <ByteSequence Reference="BOFoffset">
+                  <SubSequence Position="1" SubSeqMinOffset="0" SubSeqMaxOffset="10">
+                    <Sequence>'&lt;CIMDocumentInfo '</Sequence>
+                  </SubSequence>
+                </ByteSequence>
+              </InternalSignature>
+            </InternalSignatureCollection>
+          </BinarySignatures>
+        </File>
+        <File>
+          <Path>GISProject.json</Path>
+          <BinarySignatures>
+            <InternalSignatureCollection>
+              <InternalSignature ID="90066">
+                <ByteSequence Reference="BOFoffset">
+                  <SubSequence Position="1" SubSeqMinOffset="0" SubSeqMaxOffset="20">
+                    <Sequence>'"type"'</Sequence>
+                  </SubSequence>
+                  <SubSequence Position="2" SubSeqMinOffset="0" SubSeqMaxOffset="10">
+                    <Sequence>'"CIMGISProject"'</Sequence>
+                  </SubSequence>
+                </ByteSequence>
+              </InternalSignature>
+            </InternalSignatureCollection>
+          </BinarySignatures>
+        </File>
+      </Files>
+    </ContainerSignature>
+
+    <!-- ArcGIS Pro toolbox (.atbx; checked with a toolbox of ArcGIS Pro 3.x): ZIP with toolbox.content in the root
+         (JSON with "version", "alias" and "toolsets") and one folder <name>.tool/ with tool.content per tool.
+         Only toolbox.content is used, the tool folder names change. -->
+    <ContainerSignature Id="90067" ContainerType="ZIP">
+      <Description>ArcGIS Pro Toolbox (ATBX)</Description>
+      <Files>
+        <File>
+          <Path>toolbox.content</Path>
+          <BinarySignatures>
+            <InternalSignatureCollection>
+              <InternalSignature ID="90067">
+                <ByteSequence Reference="BOFoffset">
+                  <SubSequence Position="1" SubSeqMinOffset="0" SubSeqMaxOffset="10">
+                    <Sequence>'"version"'</Sequence>
+                  </SubSequence>
+                  <SubSequence Position="2" SubSeqMinOffset="0" SubSeqMaxOffset="60">
+                    <Sequence>'"alias"'</Sequence>
+                  </SubSequence>
+                </ByteSequence>
+              </InternalSignature>
+            </InternalSignatureCollection>
+          </BinarySignatures>
+        </File>
+      </Files>
+    </ContainerSignature>
+
+      <!-- Darwin Core Archive (GBIF, https://dwc.tdwg.org/text/): ZIP with meta.xml in the root, root element archive in
+         the namespace http://rs.tdwg.org/dwc/text/ (declared in the first 400 bytes after the XML declaration). -->
+    <ContainerSignature Id="90071" ContainerType="ZIP">
+      <Description>Darwin Core Archive (DwC-A)</Description>
+      <Files>
+        <File>
+          <Path>meta.xml</Path>
+          <BinarySignatures>
+            <InternalSignatureCollection>
+              <InternalSignature ID="90071">
+                <ByteSequence Reference="BOFoffset">
+                  <SubSequence Position="1" SubSeqMinOffset="0" SubSeqMaxOffset="200">
+                    <Sequence>'&lt;archive'</Sequence>
+                  </SubSequence>
+                  <SubSequence Position="2" SubSeqMinOffset="0" SubSeqMaxOffset="400">
+                    <Sequence>'http://rs.tdwg.org/dwc/text'</Sequence>
+                  </SubSequence>
+                </ByteSequence>
+              </InternalSignature>
+            </InternalSignatureCollection>
+          </BinarySignatures>
+        </File>
+      </Files>
+    </ContainerSignature>
+    <!-- ArcGIS toolbox (.tbx, ArcGIS Desktop 10.x and ArcGIS Pro; checked with three toolboxes of Esri samples): OLE2
+         file with the streams "Version" (16 bit 6, a 16 bit counter, ten zero bytes, then the length and the UTF-16
+         name of the toolbox), "Contents" (alias and the toolbox metadata) and one "ToolN" stream per tool. The newer
+         ArcGIS Pro toolbox (.atbx) is a ZIP, see 90067. -->
+    <ContainerSignature Id="90072" ContainerType="OLE2">
+      <Description>ArcGIS Toolbox (TBX)</Description>
+      <Files>
+        <File>
+          <Path>Version</Path>
+          <BinarySignatures>
+            <InternalSignatureCollection>
+              <InternalSignature ID="90072">
+                <ByteSequence Reference="BOFoffset">
+                  <SubSequence Position="1" SubSeqMinOffset="0" SubSeqMaxOffset="0">
+                    <Sequence>0600??0000000000000000000000</Sequence>
+                  </SubSequence>
+                </ByteSequence>
+              </InternalSignature>
+            </InternalSignatureCollection>
+          </BinarySignatures>
+        </File>
+        <File>
+          <Path>Contents</Path>
+        </File>
+      </Files>
+    </ContainerSignature>
+
+    <!-- ArcMap map package (.mpk, ArcGIS Desktop 10.x; checked with an Esri sample package): 7z archive with
+         esriinfo/item.pkinfo, esriinfo/iteminfo.xml and the map document v10N/<name>.mxd (plus .msd and the data,
+         e.g. a file geodatabase). 7z is not a container type of the DROID schema: s_uji reads the entry names from
+         the 7z header; the entries are not decompressed, so only paths can be tested. "*.mxd" is an s_uji pseudo
+         path: some entry (in any folder) ends with .mxd. Other Esri packages (layer .lpk, geoprocessing .gpk, tile
+         .tpk) share esriinfo/ but have no .mxd. -->
+    <ContainerSignature Id="90073" ContainerType="7Z">
+      <Description>ArcGIS Map Package (MPK)</Description>
+      <Files>
+        <File>
+          <Path>esriinfo/item.pkinfo</Path>
+        </File>
+        <File>
+          <Path>esriinfo/iteminfo.xml</Path>
+        </File>
+        <File>
+          <Path>*.mxd</Path>
+        </File>
+      </Files>
+    </ContainerSignature>
+  </ContainerSignatures>
+
+  <FileFormatMappings>
+    <!-- BagIt Bag (ZIP) -->
+    <FileFormatMapping signatureId="90001" Puid="application/x-bagit+zip"/>
+    <!-- WACZ -->
+    <FileFormatMapping signatureId="90002" Puid="fmt/1840"/>
+    <!-- REFI-QDA Project (QDPX) -->
+    <FileFormatMapping signatureId="90003" Puid="application/x-refi-qda-project+zip"/>
+    <!-- Apple iWork Document 14 -->
+    <FileFormatMapping signatureId="90004" Puid="fmt/1441"/>
+    <!-- ATLAS.ti project bundle -->
+    <FileFormatMapping signatureId="90005" Puid="application/x-atlasti-bundle+zip"/>
+    <!-- BAM -->
+    <FileFormatMapping signatureId="90010" Puid="application/x-bam"/>
+    <!-- RDS -->
+    <FileFormatMapping signatureId="90011" Puid="application/x-rlang-rds"/>
+    <!-- MedCalc Data File -->
+    <FileFormatMapping signatureId="90020" Puid="application/vnd.medcalcdata"/>
+    <!-- Digital Cinema Package (Interop and SMPTE) -->
+    <FileFormatMapping signatureId="90030" Puid="application/x-digital-cinema-package+zip"/>
+    <FileFormatMapping signatureId="90032" Puid="application/x-digital-cinema-package+zip"/>
+    <FileFormatMapping signatureId="90040" Puid="application/vnd.cinderella"/>
+    <FileFormatMapping signatureId="90050" Puid="application/vnd.kde.kspread"/>
+    <!-- BCF -->
+    <FileFormatMapping signatureId="90060" Puid="application/x-bcf"/>
+    <!-- COMBINE Archive -->
+    <FileFormatMapping signatureId="90070" Puid="application/x-omex"/>
+    <!-- tabix index -->
+    <FileFormatMapping signatureId="90061" Puid="application/x-tabix-index"/>
+    <FileFormatMapping signatureId="90062" Puid="application/x-csi-index"/>
+    <FileFormatMapping signatureId="90063" Puid="application/x-bcf1"/>
+    <FileFormatMapping signatureId="90064" Puid="application/x-pacbio-bam"/>
+    <FileFormatMapping signatureId="90068" Puid="application/x-probam"/>
+    <FileFormatMapping signatureId="90069" Puid="application/x-probam"/>
+    <!-- Darwin Core Archive -->
+    <FileFormatMapping signatureId="90071" Puid="application/x-darwin-core-archive"/>
+    <!-- ArcGIS Pro Project and Toolbox, ArcGIS toolbox (tbx), ArcMap map package (mpk); no registered MIME types -->
+    <FileFormatMapping signatureId="90065" Puid="application/x-esri-arcgis-pro-project"/>
+    <FileFormatMapping signatureId="90067" Puid="application/x-esri-arcgis-pro-toolbox"/>
+    <FileFormatMapping signatureId="90072" Puid="application/x-esri-toolbox"/>
+    <FileFormatMapping signatureId="90073" Puid="application/x-esri-map-package"/>
+  </FileFormatMappings>
+
+  <TriggerPuids>
+    <TriggerPuid ContainerType="ZIP" Puid="x-fmt/263"/>
+    <TriggerPuid ContainerType="ZIP" Puid="fmt/189"/>
+    <TriggerPuid ContainerType="GZIP" Puid="x-fmt/266"/>
+  </TriggerPuids>
+
+</ContainerSignatureMapping>
