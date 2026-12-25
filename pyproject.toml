@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -13,7 +13,9 @@ classifiers = [
     "Topic :: System :: Archiving",
     "Intended Audience :: Science/Research",
 ]
-# license / authors: to be added by the maintainer
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{name = "Robert Huber", email = "rhuber@marum.de"}]
 requires-python = ">=3.9"
 dependencies = []
 
